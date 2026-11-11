@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, DateTime, JSON, Boolean, Integer, UniqueConstraint
+from sqlalchemy import Column, String, Text, DateTime, JSON, Boolean, Integer, BigInteger, Uuid, UniqueConstraint
 from sqlalchemy.orm import declarative_base
 from datetime import datetime
 import uuid
@@ -111,3 +111,34 @@ class IncidentModel(Base):
     first_seen = Column(DateTime, default=datetime.utcnow)
     last_seen = Column(DateTime, default=datetime.utcnow)
     last_run_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WorkflowJobModel(Base):
+    """
+    A queued workflow run, claimed and executed by a worker.
+    `status` moves pending -> running -> completed/failed; `attempts` counts claims.
+    """
+    __tablename__ = "workflow_jobs"
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    thread_id = Column(String, unique=True, index=True, nullable=False)
+    workflow_id = Column(String, nullable=False, index=True)
+    status = Column(String, nullable=False, default="pending")
+    inputs = Column(JSON, nullable=True)
+    error = Column(Text, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+
+class ExecutionEventModel(Base):
+    """
+    Append-only log of events emitted during a run, keyed by thread_id.
+    The autoincrement id gives a total order for replaying a stream.
+    """
+    __tablename__ = "execution_events"
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    thread_id = Column(String, nullable=False, index=True)
+    event_type = Column(String, nullable=False)
+    data = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
