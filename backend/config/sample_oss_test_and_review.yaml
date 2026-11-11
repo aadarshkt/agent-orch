@@ -1,0 +1,173 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Open Source Repository Test & Security Review Workflow
+#
+# Target: Any open source Git repository (defaults to bottlepy/bottle).
+# Pipeline:
+#   1. inspect (read-only audit of critical paths & edge cases)
+#      └──► 2. generate_tests (writes edge-case regression tests & runs test suite)
+#             └──► 3. review (independent LLM audit of code & test results)
+#                    └──► [HUMAN APPROVAL GATE]
+#                           └──► 4. summarize (exports durable audit summary)
+#
+# Execution:
+#   - Runs inside the hardened DockerSandboxProvider (--cap-drop=ALL, no host socket).
+#   - Artifacts (inspection_report.md, new_tests.patch, test_run_report.txt,
+#     quality_review.md, audit_summary.md) are stored in the durable ArtifactStore.
+#   - Progress and container logs stream via replayable SSE events.
+# ─────────────────────────────────────────────────────────────────────────────
+version: 1
+
+inputs:
+  repo: "https://github.com/bottlepy/bottle.git"
+  ref: "master"
+  test_command: "python -m unittest discover test"
+  model: "openrouter/cohere/north-mini-code:free"
+  review_model: "openrouter/cohere/north-mini-code:free"
+
+agents:
+  # 1. Audit & Inspection Agent
+  # Performs a read-only analysis of the repository to identify high-risk logic,
+  # input validation gaps, and untested edge cases.
+  inspect_repo:
+    type: cli_agent
+    runtime: aider-agent
+    inputs:
+      repos:
+        - { repo: "{{ repo }}", ref: "{{ ref }}" }
+      artifacts:
+        - "inspection_report.md"
+      timeout: 600
+      env:
+        AIDER_MODEL: "{{ model }}"
+      command:
+        - sh
+        - -lc
+        - >-
+          cd "$(find "$AGENT_REPOS_DIR" -mindepth 1 -maxdepth 1 -type d | head -1)" &&
+          aider --chat-mode ask --yes --no-check-update --no-auto-commits
+          --model "$AIDER_MODEL"
+          --message "You are a senior security and quality engineer inspecting this open source repository.
+          Read the codebase and produce an 'inspection_report.md' in /workspace with these exact sections:
+          ## Architecture & Critical Paths
+          ## High-Risk Areas (input validation, headers, query parsing, error handling)
+          ## Candidate Edge-Case Test Scenarios (behaviors that might fail or crash)
+          Do not modify any source code files."
+          | tee /workspace/inspection_report.md
+
+  # 2. Test Generation & Execution Agent
+  # Writes concrete unit tests targeting the candidate edge-case scenarios
+  # identified by inspect_repo, runs the test suite, and captures diffs and results.
+  generate_tests:
+    type: cli_agent
+    runtime: aider-agent
+    inputs:
+      repos:
+        - { repo: "{{ repo }}", ref: "{{ ref }}" }
+      artifacts:
+        - "new_tests.patch"
+        - "test_run_report.txt"
+      timeout: 900
+      env:
+        AIDER_MODEL: "{{ model }}"
+        TEST_COMMAND: "{{ test_command }}"
+      command:
+        - sh
+        - -lc
+        - >-
+          cd "$(find "$AGENT_REPOS_DIR" -mindepth 1 -maxdepth 1 -type d | head -1)" &&
+          { echo "Review upstream inspection findings:";
+            cat /workspace/.agent/context/upstream/inspect_repo/inspection_report.md 2>/dev/null || true;
+            echo "";
+            echo "Write new unit tests covering the candidate edge cases. Add tests only in existing test paths. Do not modify production application code.";
+          } > /tmp/task.md &&
+          aider --yes --no-check-update --no-auto-commits
+          --model "$AIDER_MODEL"
+          --test-cmd "$TEST_COMMAND"
+          --auto-test
+          --message-file /tmp/task.md &&
+          git add -A &&
+          git diff --cached > /workspace/new_tests.patch &&
+          git reset -q &&
+          $TEST_COMMAND > /workspace/test_run_report.txt 2>&1 || true
+
+  # 3. Independent Reviewer Agent
+  # A secondary model evaluates the inspection report, the generated tests,
+  # and the execution output to provide an objective verdict.
+  review_findings:
+    type: cli_agent
+    runtime: openrouter-agent
+    inputs:
+      artifacts:
+        - "quality_review.md"
+      timeout: 300
+      env:
+        OPENROUTER_OUTPUT: "quality_review.md"
+        OPENROUTER_MODEL: "{{ review_model }}"
+        OPENROUTER_PROMPT: >-
+          You are an independent lead code reviewer.
+          Inspect the upstream artifacts:
+          - inspection_report.md
+          - new_tests.patch
+          - test_run_report.txt
+          Evaluate:
+          1. Do the generated tests catch real potential bugs or regressions?
+          2. Are the tests deterministic or flaky?
+          3. Final Verdict: End your report with exactly:
+             VERDICT: PASS (clean / safe) or VERDICT: FAIL (critical bugs found),
+             followed by a concise summary.
+
+  # 4. Final Summarizer Agent
+  # Assembles the consolidated audit report for human operator download.
+  summarize_audit:
+    type: cli_agent
+    runtime: aider-agent
+    inputs:
+      artifacts:
+        - "audit_summary.md"
+      timeout: 180
+      command:
+        - sh
+        - -lc
+        - >-
+          {
+            echo "# Open Source Test & Security Audit Summary";
+            echo "";
+            echo "Generated at: $(date -u)";
+            echo "";
+            echo "## Reviewer Verdict";
+            cat /workspace/.agent/context/upstream/review_findings/quality_review.md 2>/dev/null || echo "No review verdict.";
+            echo "";
+            echo "## Test Execution Results";
+            cat /workspace/.agent/context/upstream/generate_tests/test_run_report.txt 2>/dev/null || echo "No test results.";
+            echo "";
+            echo "## Inspection Highlights";
+            cat /workspace/.agent/context/upstream/inspect_repo/inspection_report.md 2>/dev/null || echo "No inspection report.";
+          } > /workspace/audit_summary.md
+
+workflow:
+  name: "OSS Test & Security Audit"
+  description: "Clones an open source git repository into a secure sandbox, generates edge-case tests, runs test suites, and audits code quality before human review."
+  hitl_enabled: true
+  nodes:
+    - id: "inspect_repo"
+      agent: "inspect_repo"
+
+    - id: "generate_tests"
+      agent: "generate_tests"
+
+    - id: "review_findings"
+      agent: "review_findings"
+      requires_approval: true
+
+    - id: "summarize_audit"
+      agent: "summarize_audit"
+
+  edges:
+    - from: "inspect_repo"
+      to: "generate_tests"
+
+    - from: "generate_tests"
+      to: "review_findings"
+
+    - from: "review_findings"
+      to: "summarize_audit"
