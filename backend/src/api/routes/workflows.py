@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from src.db.session import get_db
 from src.db.models import (
     WorkflowModel, AgentModel, NodeTypeModel, WorkflowExecutionModel, IncidentModel,
+    WorkflowJobModel,
 )
 from src.config.schema import WorkflowConfig, NodeConfig, EdgeConfig, WorkflowSpec
 from src.config.parser import load_workflow_spec, parse_workflow_spec
@@ -725,6 +726,9 @@ def run_workflow_sync(
     `decision` carries the human verdict when `is_resume` is set:
     {"approved": bool, "comment": str|None, "reviewer": str|None}. A rejection
     is terminal — the gated node is never executed and the run ends `rejected`.
+    A resume without a `decision` continues from the checkpoint as-is; that is
+    how the worker resumes a run whose verdict the review endpoint already
+    recorded.
     """
     from src.db.session import SessionLocal
 
@@ -772,46 +776,11 @@ def run_workflow_sync(
                 loop=loop,
             )
         else:
-            approved = True if decision is None else decision.get("approved", True)
-            reviewer = (decision or {}).get("reviewer")
-            comment = (decision or {}).get("comment")
-            approval_status = "approved" if approved else "rejected"
-
-            # Record the verdict in the checkpoint before anything else, so the
-            # state a later reader sees explains why the run moved on.
-            try:
-                graph.update_state(
-                    config_dict,
-                    {
-                        "approval_status": approval_status,
-                        "approval_reviewer": reviewer,
-                        "approval_comment": comment,
-                    },
-                )
-            except Exception as e:
-                print(f"Note on state update: {e}")
-
-            if not approved:
-                # The gate is a hard stop: the node it guards never runs, and the
-                # graph is abandoned mid-flight. /state reports no pending step
-                # for a terminal run, so the checkpoint is left untouched here.
-                _update_execution_status(
-                    thread_id,
-                    status="rejected",
-                    error=comment or "Rejected by reviewer",
-                    completed=True,
-                )
-                _sync_incident(thread_id, "rejected")
-                event_bus.publish_sync(
-                    thread_id,
-                    {
-                        "event": "rejected",
-                        "data": comment
-                        or "Run rejected by reviewer. Downstream steps will not run.",
-                    },
-                    loop=loop,
-                )
-                return
+            if decision is not None:
+                _record_verdict(graph, thread_id, decision)
+                if not decision.get("approved", True):
+                    _reject_run(thread_id, decision.get("comment"), loop)
+                    return
 
             _update_execution_status(thread_id, status="running")
             event_bus.publish_sync(
@@ -872,6 +841,109 @@ def run_workflow_sync(
         )
 
 
+def _record_verdict(graph, thread_id: str, decision: dict) -> None:
+    """Write a reviewer's verdict into the run's checkpoint.
+
+    Recorded before the run moves on, so the state a later reader sees explains
+    why it did. A thread with no checkpoint is left alone: writing to it would
+    create one, and the worker would then mistake a never-started run for a
+    paused one.
+    """
+    config_dict = {"configurable": {"thread_id": thread_id}}
+    approved = decision.get("approved", True)
+    try:
+        if not graph.get_state(config_dict).values:
+            return
+        graph.update_state(
+            config_dict,
+            {
+                "approval_status": "approved" if approved else "rejected",
+                "approval_reviewer": decision.get("reviewer"),
+                "approval_comment": decision.get("comment"),
+            },
+        )
+    except Exception as e:
+        print(f"Note on state update: {e}")
+
+
+def _reject_run(thread_id: str, comment: Optional[str], loop=None) -> None:
+    """End a run at its approval gate.
+
+    The gate is a hard stop: the node it guards never runs, and the graph is
+    abandoned mid-flight. /state reports no pending step for a terminal run, so
+    the checkpoint is left untouched here.
+    """
+    _update_execution_status(
+        thread_id,
+        status="rejected",
+        error=comment or "Rejected by reviewer",
+        completed=True,
+    )
+    _sync_incident(thread_id, "rejected")
+    event_bus.publish_sync(
+        thread_id,
+        {
+            "event": "rejected",
+            "data": comment or "Run rejected by reviewer. Downstream steps will not run.",
+        },
+        loop=loop,
+    )
+
+
+def _enqueue_job(
+    db: Session,
+    thread_id: str,
+    workflow_id: str,
+    inputs: Optional[Dict[str, Any]] = None,
+) -> WorkflowJobModel:
+    """Queue a run for the worker; the caller commits.
+
+    A thread has one job row. Resuming a paused run puts that row back to
+    `pending` rather than adding another, and the worker tells a resume from a
+    fresh start by whether the thread already has a checkpoint.
+    """
+    job = db.query(WorkflowJobModel).filter_by(thread_id=thread_id).first()
+    if job is None:
+        job = WorkflowJobModel(
+            thread_id=thread_id,
+            workflow_id=workflow_id,
+            inputs=inputs,
+            created_at=datetime.utcnow(),
+        )
+        db.add(job)
+    job.status = "pending"
+    job.error = None
+    job.started_at = None
+    job.completed_at = None
+    return job
+
+
+def enqueue_run(
+    workflow: WorkflowModel,
+    db: Session,
+    inputs: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Create the execution row and its job in one transaction; returns the thread id.
+
+    Run inputs are the workflow's declared defaults overlaid with `inputs`. The
+    worker daemon (`python -m src.worker`) picks the job up.
+    """
+    thread_id = str(uuid.uuid4())
+    now = datetime.utcnow()
+    db.add(WorkflowExecutionModel(
+        id=str(uuid.uuid4()),
+        thread_id=thread_id,
+        workflow_id=workflow.id,
+        status="queued",
+        current_step="start",
+        created_at=now,
+        updated_at=now,
+    ))
+    _enqueue_job(db, thread_id, workflow.id, {**(workflow.inputs or {}), **(inputs or {})})
+    db.commit()
+    return thread_id
+
+
 def start_run(
     workflow: WorkflowModel,
     db: Session,
@@ -916,27 +988,22 @@ def start_run(
 @router.post("/{workflow_id}/execute")
 async def execute_workflow(
     workflow_id: str,
-    request: Request,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     body: Optional[ExecuteWorkflowRequest] = None,
 ):
-    """Execute a saved workflow, optionally with run inputs."""
+    """Queue a saved workflow for the worker, optionally with run inputs."""
     workflow = db.query(WorkflowModel).filter(WorkflowModel.id == workflow_id).first()
     if not workflow:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found.")
 
-    thread_id = start_run(
-        workflow, db, request, background_tasks, inputs=(body.inputs if body else None)
-    )
-    return {"status": "started", "thread_id": thread_id, "workflow_id": workflow_id}
+    thread_id = enqueue_run(workflow, db, inputs=(body.inputs if body else None))
+    return {"status": "queued", "thread_id": thread_id, "workflow_id": workflow_id}
 
 
 @router.post("/{thread_id}/resume")
 async def resume_workflow(
     thread_id: str,
     request: Request,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     """Resume a paused workflow (after human approval).
@@ -947,7 +1014,6 @@ async def resume_workflow(
     return await review_workflow(
         thread_id,
         request,
-        background_tasks,
         db,
         ReviewDecisionRequest(decision="approve"),
     )
@@ -957,7 +1023,6 @@ async def resume_workflow(
 async def review_workflow(
     thread_id: str,
     request: Request,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     review: Optional[ReviewDecisionRequest] = None,
 ):
@@ -1002,20 +1067,33 @@ async def review_workflow(
             detail="This run was already reviewed. Refresh to see the outcome.",
         )
 
-    checkpointer = request.app.state.checkpointer
-    loop = asyncio.get_running_loop()
+    try:
+        config, agents_map, node_types_map = _resolve_workflow(execution.workflow_id, db)
+    except HTTPException as e:
+        _update_execution_status(thread_id, status="failed", error=str(e.detail), completed=True)
+        raise
 
-    # The worker owns the terminal status from here, so a rejection and a
-    # run that fails mid-resume can't race each other into the execution row.
-    background_tasks.add_task(
-        run_workflow_sync,
-        thread_id,
-        execution.workflow_id,
-        checkpointer,
-        loop,
-        is_resume=True,
-        decision=decision,
-    )
+    checkpointer = request.app.state.checkpointer
+    context = ExecutionContext(thread_id=thread_id, event_bus=event_bus, checkpointer=checkpointer)
+    graph = compile_workflow(config, agents_map, node_types_map, context, checkpointer)
+    _record_verdict(graph, thread_id, decision)
+
+    if not approved:
+        # Nothing left to execute, so a rejection ends here rather than
+        # round-tripping through the worker.
+        _reject_run(thread_id, review.comment, asyncio.get_running_loop())
+        job = db.query(WorkflowJobModel).filter_by(thread_id=thread_id).first()
+        if job is not None:
+            job.status = "rejected"
+            job.completed_at = datetime.utcnow()
+            db.commit()
+    else:
+        # The verdict is in the checkpoint; the worker resumes from it.
+        db.refresh(execution)
+        execution.status = "queued"
+        execution.updated_at = datetime.utcnow()
+        _enqueue_job(db, thread_id, execution.workflow_id)
+        db.commit()
 
     return {
         "status": "resumed" if approved else "rejected",

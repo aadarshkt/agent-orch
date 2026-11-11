@@ -330,13 +330,14 @@ class TestTriggerEndpoint(unittest.TestCase):
             run.assert_not_called()
 
     def test_execute_accepts_inputs_over_defaults(self):
-        with mock.patch("src.api.routes.workflows.run_workflow_sync") as run:
-            resp = self.client.post(f"/workflows/{self.workflow['id']}/execute",
-                                    json={"inputs": {"ref": "release-1"}})
-            self.assertEqual(resp.status_code, 200, resp.text)
-            inputs = run.call_args.kwargs["inputs"]
-            self.assertEqual(inputs["ref"], "release-1")
-            self.assertEqual(inputs["test_command"], "python -m pytest -q")
+        from src.db.models import WorkflowJobModel
+
+        resp = self.client.post(f"/workflows/{self.workflow['id']}/execute",
+                                json={"inputs": {"ref": "release-1"}})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        job = self.db.query(WorkflowJobModel).filter_by(thread_id=resp.json()["thread_id"]).one()
+        self.assertEqual(job.inputs["ref"], "release-1")
+        self.assertEqual(job.inputs["test_command"], "python -m pytest -q")
 
 
 # ── cli_agent run inputs / outputs ───────────────────────────

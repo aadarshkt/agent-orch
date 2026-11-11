@@ -6,8 +6,10 @@
 #   1. Ensures PostgreSQL is running (via Docker on port 5433)
 #   2. Waits for Postgres to be healthy
 #   3. Installs Python dependencies (venv)
-#   4. Starts the FastAPI backend (uvicorn) — DB init + seeding happens on startup
-#   5. Installs Node dependencies and starts the Next.js frontend
+#   4. Applies database migrations (alembic upgrade head)
+#   5. Starts the FastAPI backend (uvicorn) — seeding happens on startup
+#   6. Starts the worker daemon that executes queued workflow runs
+#   7. Installs Node dependencies and starts the Next.js frontend
 #
 # Usage:
 #   chmod +x dev.sh
@@ -30,9 +32,9 @@ BOLD='\033[1m'
 NC='\033[0m'
 
 log()    { echo -e "${CYAN}${BOLD}[dev]${NC} $*"; }
-ok()     { echo -e "${GREEN}${BOLD}[✓]${NC} $*"; }
-warn()   { echo -e "${YELLOW}${BOLD}[!]${NC} $*"; }
-err()    { echo -e "${RED}${BOLD}[✗]${NC} $*" >&2; }
+ok()     { echo -e "${GREEN}${BOLD}[ok]${NC} $*"; }
+warn()   { echo -e "${YELLOW}${BOLD}[warn]${NC} $*"; }
+err()    { echo -e "${RED}${BOLD}[err]${NC} $*" >&2; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$SCRIPT_DIR/backend"
@@ -63,17 +65,32 @@ stop_existing_services() {
 
 # ─── Cleanup on exit ──────────────────────────────────────────────────────────
 BACKEND_PID=""
+WORKER_PID=""
 FRONTEND_PID=""
+
+stop_pid() {
+  local pid="$1" name="$2"
+  if [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; then
+    ok "$name stopped"
+  fi
+}
 
 cleanup() {
   echo ""
   log "Shutting down services…"
-  [[ -n "$BACKEND_PID" ]]  && kill "$BACKEND_PID"  2>/dev/null && ok "Backend stopped"
-  [[ -n "$FRONTEND_PID" ]] && kill "$FRONTEND_PID" 2>/dev/null && ok "Frontend stopped"
-  exit 0
+  stop_pid "$BACKEND_PID" "Backend"
+  # SIGTERM lets the worker finish the job in hand; wait so it isn't orphaned.
+  if [[ -n "$WORKER_PID" ]] && kill "$WORKER_PID" 2>/dev/null; then
+    wait "$WORKER_PID" 2>/dev/null || true
+    ok "Worker stopped"
+  fi
+  stop_pid "$FRONTEND_PID" "Frontend"
 }
 
-trap cleanup SIGINT SIGTERM
+# EXIT covers Ctrl+C, kill, and any `set -e` failure after a service started.
+trap cleanup EXIT
+trap 'exit 130' SIGINT
+trap 'exit 143' SIGTERM
 
 # =============================================================================
 # 1. PostgreSQL via Docker
@@ -157,7 +174,18 @@ setup_python() {
 }
 
 # =============================================================================
-# 3. FastAPI backend  (DB init + seed happen inside the app lifespan)
+# 3. Database migrations
+# =============================================================================
+run_migrations() {
+  log "Applying database migrations…"
+  cd "$BACKEND_DIR"
+  # Also stamps a database created before Alembic, so upgrade doesn't recreate tables.
+  PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.db.migrate
+  ok "Database schema is at head."
+}
+
+# =============================================================================
+# 4. FastAPI backend  (seeding happens inside the app lifespan)
 # =============================================================================
 start_backend() {
   log "Starting FastAPI backend on http://localhost:${BACKEND_PORT} …"
@@ -185,7 +213,18 @@ start_backend() {
 }
 
 # =============================================================================
-# 4. Next.js frontend
+# 5. Worker daemon  (executes the runs the API queues)
+# =============================================================================
+start_worker() {
+  log "Starting worker daemon…"
+  cd "$BACKEND_DIR"
+  PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.worker &
+  WORKER_PID=$!
+  ok "Worker started (PID $WORKER_PID)."
+}
+
+# =============================================================================
+# 6. Next.js frontend
 # =============================================================================
 setup_node() {
   log "Checking Node.js environment…"
@@ -248,15 +287,17 @@ main() {
   start_postgres
   wait_for_postgres
   setup_python
+  run_migrations
   start_backend
+  start_worker
   setup_node
   start_frontend
 
   echo ""
   echo -e "${GREEN}${BOLD}All services are up!${NC}"
-  echo -e "  ${CYAN}API${NC}      → http://localhost:${BACKEND_PORT}"
-  echo -e "  ${CYAN}API Docs${NC} → http://localhost:${BACKEND_PORT}/docs"
-  echo -e "  ${CYAN}Frontend${NC} → http://localhost:${FRONTEND_PORT}"
+  echo -e "  ${CYAN}API${NC}       http://localhost:${BACKEND_PORT}"
+  echo -e "  ${CYAN}API Docs${NC}  http://localhost:${BACKEND_PORT}/docs"
+  echo -e "  ${CYAN}Frontend${NC}  http://localhost:${FRONTEND_PORT}"
   echo ""
   echo -e "Press ${BOLD}Ctrl+C${NC} to stop everything."
   echo ""

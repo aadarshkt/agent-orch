@@ -326,7 +326,7 @@ class TestWorkflowExecutionAndResume(unittest.TestCase):
         exec_res = client.post(f"/workflows/{w_id}/execute")
         self.assertEqual(exec_res.status_code, 200)
         data = exec_res.json()
-        self.assertEqual(data["status"], "started")
+        self.assertEqual(data["status"], "queued")
         thread_id = data["thread_id"]
 
         # 2. Get status
@@ -335,7 +335,7 @@ class TestWorkflowExecutionAndResume(unittest.TestCase):
         status_data = status_res.json()
         self.assertEqual(status_data["thread_id"], thread_id)
         self.assertEqual(status_data["workflow_id"], w_id)
-        self.assertIn(status_data["status"], ("running", "completed", "paused"))
+        self.assertEqual(status_data["status"], "queued")
 
         # 3. Simulate paused state in DB to test resume endpoint
         rec = self.db.query(WorkflowExecutionModel).filter_by(thread_id=thread_id).first()
