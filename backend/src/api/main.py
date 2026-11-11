@@ -7,6 +7,7 @@ from src.db.session import init_db
 from src.engine.checkpointer import init_checkpointer, close_checkpointer
 from src.api.routes import workflows, mcp, events, node_types, agents, runtimes, triggers, artifacts
 from src.registry.seed_node_types import seed_node_types
+from src.registry.seed_workflows import seed_default_workflows
 from src.config.parser import load_runtimes
 from src.registry.runtime_registry import register_runtimes
 
@@ -36,6 +37,12 @@ async def lifespan(app: FastAPI):
         print(f"Loaded runtimes from {runtimes_path}")
     except Exception as e:
         print(f"Runtime loading failed: {e}")
+
+    # Seed default workflows from config (idempotent)
+    try:
+        seed_default_workflows()
+    except Exception as e:
+        print(f"Workflow seeding failed: {e}")
 
     init_checkpointer(app)
     
