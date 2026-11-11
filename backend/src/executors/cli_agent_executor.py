@@ -5,7 +5,7 @@ Runs a CLI agent inside a container. The full lifecycle:
 
     resolve Sources (repos / skills / context / prompt) -> mount the node
     workspace -> inject env -> run the runtime image -> stream output to SSE
-    -> collect declared artifacts.
+    -> collect declared artifacts and upload them to the artifact store.
 
 Every input is a ``Source { repo, ref, path }``. The executor never assumes a
 path convention: it materializes each Source, mounts the node directory at
@@ -41,6 +41,7 @@ from src.registry.executor_registry import register_executor
 from src.registry.runtime_registry import resolve_runtime, get_registry_creds
 from src.config.schema import Source
 from src.tools.git_fetcher import resolve_source, repo_name
+from src.storage.artifact_store import get_artifact_store
 
 # One shape for every asset.
 SOURCE_SCHEMA = {
@@ -196,7 +197,7 @@ class CliAgentExecutor(BaseExecutor):
             await asyncio.to_thread(resolve_source, source, dest, cache_root)
 
         # 3b. Auto-mount upstream artifacts -> .agent/context/upstream/<node>/
-        await self._mount_upstream_artifacts(node_dir, state)
+        await self._mount_upstream_artifacts(node_dir, state, context.thread_id)
 
         # 3c. Run inputs (and the triggering incident) -> .agent/context/
         _write_run_inputs(node_dir, state.get("inputs") or {})
@@ -232,6 +233,9 @@ class CliAgentExecutor(BaseExecutor):
             return_code, output = await self._run(cmd, timeout, context)
         except TimeoutError:
             await self._emit(context, f"[{agent_name}] Timed out after {timeout}s.")
+            await self._store_artifacts(
+                context, agent_name, node_id, self._collect_artifacts(node_dir, artifact_globs)
+            )
             return self._result(
                 state, node_dir, node_id, artifact_globs,
                 status="failed", error=f"Timed out after {timeout}s",
@@ -239,6 +243,7 @@ class CliAgentExecutor(BaseExecutor):
             )
 
         found = self._collect_artifacts(node_dir, artifact_globs)
+        await self._store_artifacts(context, agent_name, node_id, found)
         status = "completed" if return_code == 0 else "failed"
         await self._emit(context, f"[{agent_name}] Finished (exit {return_code}).")
 
@@ -294,16 +299,48 @@ class CliAgentExecutor(BaseExecutor):
                 f"Runtime '{runtime.name}' is missing required env: {', '.join(missing)}"
             )
 
-    async def _mount_upstream_artifacts(self, node_dir: str, state: Dict[str, Any]) -> None:
+    async def _store_artifacts(
+        self, context: ExecutionContext, agent_name: str, node_id: str, paths: List[str]
+    ) -> None:
+        """Upload collected artifacts so later nodes and the API can reach them
+        from any machine. A failed upload is reported, not fatal: the files are
+        still in the workspace for a node running on this host."""
+        if not paths:
+            return
+        try:
+            store = get_artifact_store()
+            for path in paths:
+                with open(path, "rb") as f:
+                    content = f.read()
+                await asyncio.to_thread(
+                    store.upload, context.thread_id, node_id, os.path.basename(path), content
+                )
+        except Exception as e:
+            await self._emit(context, f"[{agent_name}] Artifact upload failed: {e}")
+
+    async def _mount_upstream_artifacts(
+        self, node_dir: str, state: Dict[str, Any], thread_id: Optional[str] = None
+    ) -> None:
+        """Place each upstream node's artifacts in .agent/context/upstream/<node>/.
+
+        The artifact store is the source; an upstream node with nothing stored
+        (an older run, or a failed upload) falls back to the paths it recorded
+        in its own workspace.
+        """
         artifacts = state.get("artifacts", {}) or {}
         upstream_dir = os.path.join(node_dir, ".agent", "context", "upstream")
+        store = get_artifact_store() if thread_id else None
         for key, paths in artifacts.items():
             if not key.endswith("_artifacts") or not isinstance(paths, list):
                 continue
             node = key[: -len("_artifacts")]
+            dest_dir = os.path.join(upstream_dir, node)
+            if store is not None and await asyncio.to_thread(
+                _fetch_from_store, store, thread_id, node, dest_dir
+            ):
+                continue
             for path in paths:
                 if os.path.isfile(path):
-                    dest_dir = os.path.join(upstream_dir, node)
                     await asyncio.to_thread(_copy_file, path, dest_dir)
 
     def _collect_artifacts(self, node_dir: str, patterns: List[str]) -> List[str]:
@@ -503,6 +540,23 @@ def _read_outputs(node_dir: str) -> Dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _fetch_from_store(store, thread_id: str, node: str, dest_dir: str) -> bool:
+    """Download a node's stored artifacts into dest_dir; False if it has none."""
+    try:
+        items = store.list_artifacts(thread_id, node)
+        if not items:
+            return False
+        os.makedirs(dest_dir, exist_ok=True)
+        for item in items:
+            content = store.download(thread_id, node, item["filename"])
+            with open(os.path.join(dest_dir, item["filename"]), "wb") as f:
+                f.write(content)
+        return True
+    except Exception as e:
+        print(f"Fetching stored artifacts for {thread_id}/{node} failed: {e}")
+        return False
 
 
 def _copy_file(path: str, dest_dir: str) -> None:

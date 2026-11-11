@@ -13,3 +13,4 @@ mcp
 python-dotenv
 jsonschema
 alembic
+boto3
