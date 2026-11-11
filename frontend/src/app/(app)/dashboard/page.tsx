@@ -357,7 +357,10 @@ export default function Dashboard() {
           ...prev,
           { event: parsed.event, data: parsed.data, receivedAt: Date.now() },
         ]);
-        if (parsed.event === 'complete' || parsed.event === 'error') {
+        if (['complete', 'error', 'rejected'].includes(parsed.event)) {
+          // The server ends a finished run's stream; closing here stops
+          // EventSource from reconnecting to it.
+          es.close();
           setExecutingId(null);
           // The stream is ephemeral — load the durable copy once it settles.
           loadRunState(data.thread_id);
