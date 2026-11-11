@@ -2,8 +2,8 @@
 Tests for the CLI agent executor (src.executors.cli_agent_executor).
 
 No Docker and no network: exercises Source parsing, env building/interpolation,
-required-env checks, docker command construction, workspace/env-file writing and
-artifact collection.
+required-env checks, workspace/env-file writing and artifact collection. The
+`docker run` invocation itself is covered in test_sandbox.py.
 """
 import asyncio
 import os
@@ -145,31 +145,6 @@ class TestUpstreamHandoff(unittest.TestCase):
 
         upstream = os.path.join(node_dir, ".agent", "context", "upstream")
         self.assertFalse(os.path.exists(upstream))
-
-
-class TestDockerCmd(unittest.TestCase):
-    def test_uses_env_file_not_dash_e(self):
-        cmd = CliAgentExecutor()._build_docker_cmd(
-            image="img:1", command=["run"],
-            node_dir="/tmp/node",
-            resource_limits={"cpus": "2", "memory": "4g"},
-        )
-        self.assertIn("--env-file", cmd)
-        # --env-file is read by the docker client on the host, so it must be
-        # the host path inside the mounted node dir (not /workspace/...).
-        self.assertIn(os.path.join("/tmp/node", ".agent", "env"), cmd)
-        self.assertNotIn("-e", cmd)
-        self.assertIn("--cpus", cmd)
-        self.assertIn("--memory", cmd)
-        self.assertIn("/tmp/node:/workspace", cmd)
-        self.assertEqual(cmd[-2:], ["img:1", "run"])
-
-    def test_no_resource_limits(self):
-        cmd = CliAgentExecutor()._build_docker_cmd(
-            image="img:1", command=[], node_dir="/tmp/n", resource_limits={}
-        )
-        self.assertNotIn("--cpus", cmd)
-        self.assertNotIn("--memory", cmd)
 
 
 class TestWorkspaceAndArtifacts(unittest.TestCase):

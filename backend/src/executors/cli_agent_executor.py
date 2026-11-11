@@ -29,7 +29,6 @@ The executor is intentionally one-shot and non-interactive; a timeout marks the
 node failed.
 """
 import asyncio
-import glob as globlib
 import json
 import os
 import re
@@ -42,6 +41,8 @@ from src.registry.runtime_registry import resolve_runtime, get_registry_creds
 from src.config.schema import Source
 from src.tools.git_fetcher import resolve_source, repo_name
 from src.storage.artifact_store import get_artifact_store
+from src.sandbox.base import BaseSandboxProvider, SandboxError, collect_files, resolve_inside
+from src.sandbox.docker_sandbox import DockerSandboxProvider
 
 # One shape for every asset.
 SOURCE_SCHEMA = {
@@ -72,6 +73,8 @@ class CliAgentExecutor(BaseExecutor):
 
     runtime_kind = "cli"
     display_name = "CLI Agent"
+    # Every container this executor starts goes through the hardened sandbox.
+    sandbox_provider: BaseSandboxProvider = DockerSandboxProvider()
 
     input_schema = {
         "type": "object",
@@ -165,6 +168,15 @@ class CliAgentExecutor(BaseExecutor):
 
         node_dir = self._make_workspace(context.thread_id, node_id)
         cache_root = os.path.join(os.path.dirname(node_dir), ".cache")
+        # Created before staging: it empties the workspace, so nothing an
+        # earlier attempt's container left behind can redirect the writes below.
+        sandbox = self.sandbox_provider.create(
+            workspace=node_dir,
+            image=runtime.image,
+            env_file=os.path.join(node_dir, ".agent", "env"),
+            resource_limits=runtime.resource_limits or {},
+            name_hint=f"{(context.thread_id or '')[:8]}-{node_id}",
+        )
         await self._emit(context, f"[{agent_name}] Workspace: {node_dir}")
 
         # 1. Working repos -> repos/<name>
@@ -210,27 +222,22 @@ class CliAgentExecutor(BaseExecutor):
         if instructions:
             _append_text(prompt_path, instructions)
 
-        # A stale outputs file from an earlier attempt must not leak forward.
-        outputs_path = os.path.join(node_dir, ".agent", "outputs.json")
-        if os.path.exists(outputs_path):
-            os.remove(outputs_path)
-
         # 5. Build env + write the env-file (secrets never touch the process args)
         env = self._build_env(runtime, env_overrides)
         self._check_required_env(runtime, env)
         self._write_env_file(node_dir, env)
 
         await self._docker_login(context)
-        cmd = self._build_docker_cmd(
-            image=runtime.image,
-            command=command_override or runtime.command or [],
-            node_dir=node_dir,
-            resource_limits=runtime.resource_limits or {},
-        )
         await self._emit(context, f"[{agent_name}] Running {runtime.image}...")
 
+        async def stream(line: str) -> None:
+            await self._emit(context, line)
+
         try:
-            return_code, output = await self._run(cmd, timeout, context)
+            result = await sandbox.run(
+                command_override or runtime.command or [], timeout, on_output=stream
+            )
+            return_code, output = result.exit_code, result.output
         except TimeoutError:
             await self._emit(context, f"[{agent_name}] Timed out after {timeout}s.")
             await self._store_artifacts(
@@ -241,6 +248,8 @@ class CliAgentExecutor(BaseExecutor):
                 status="failed", error=f"Timed out after {timeout}s",
                 message=f"{agent_name} timed out.", repos_info=repos_info,
             )
+        finally:
+            await sandbox.destroy()
 
         found = self._collect_artifacts(node_dir, artifact_globs)
         await self._store_artifacts(context, agent_name, node_id, found)
@@ -344,34 +353,8 @@ class CliAgentExecutor(BaseExecutor):
                     await asyncio.to_thread(_copy_file, path, dest_dir)
 
     def _collect_artifacts(self, node_dir: str, patterns: List[str]) -> List[str]:
-        found: List[str] = []
-        for pattern in patterns:
-            for path in sorted(globlib.glob(os.path.join(node_dir, pattern), recursive=True)):
-                if os.path.isfile(path):
-                    found.append(path)
-        return found
-
-    def _build_docker_cmd(
-        self,
-        image: str,
-        command: List[str],
-        node_dir: str,
-        resource_limits: Dict[str, Any],
-    ) -> List[str]:
-        cmd = ["docker", "run", "--rm"]
-        if resource_limits.get("cpus"):
-            cmd += ["--cpus", str(resource_limits["cpus"])]
-        if resource_limits.get("memory"):
-            cmd += ["--memory", str(resource_limits["memory"])]
-        # Secrets go through a mounted env-file, never -e (which leaks to
-        # the process table and `docker inspect`). Note: --env-file is read by
-        # the docker client on the *host*, so it must be the host path (the
-        # file lives inside the mounted node directory), not /workspace/...
-        cmd += ["--env-file", os.path.join(node_dir, ".agent", "env")]
-        cmd += ["-v", f"{node_dir}:/workspace", "-w", "/workspace"]
-        cmd.append(image)
-        cmd += [str(c) for c in command]
-        return cmd
+        # The container wrote these, so links out of the workspace are dropped.
+        return collect_files(node_dir, patterns)
 
     async def _docker_login(self, context: ExecutionContext) -> None:
         creds = get_registry_creds()
@@ -389,41 +372,6 @@ class CliAgentExecutor(BaseExecutor):
             stderr=asyncio.subprocess.DEVNULL,
         )
         await proc.communicate(input=creds["password"].encode())
-
-    async def _run(
-        self,
-        cmd: List[str],
-        timeout: int,
-        context: ExecutionContext,
-    ) -> tuple:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        lines: List[str] = []
-
-        async def pump():
-            while True:
-                line = await proc.stdout.readline()
-                if not line:
-                    break
-                text = line.decode(errors="replace").rstrip("\n")
-                lines.append(text)
-                if text:
-                    await self._emit(context, text)
-
-        pump_task = asyncio.create_task(pump())
-        try:
-            return_code = await asyncio.wait_for(proc.wait(), timeout=timeout)
-            await pump_task
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            await asyncio.gather(pump_task, return_exceptions=True)
-            raise TimeoutError(f"CLI agent timed out after {timeout}s")
-
-        return return_code, "\n".join(lines)
 
     def _result(
         self,
@@ -533,11 +481,12 @@ def _write_run_inputs(node_dir: str, inputs: Dict[str, Any]) -> None:
 
 def _read_outputs(node_dir: str) -> Dict[str, Any]:
     """The JSON object the agent wrote to .agent/outputs.json ({} if none/invalid)."""
-    path = os.path.join(node_dir, ".agent", "outputs.json")
     try:
+        # The agent controls this path; a link out of the workspace reads nothing.
+        path = resolve_inside(node_dir, os.path.join(".agent", "outputs.json"))
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, SandboxError):
         return {}
     return data if isinstance(data, dict) else {}
 
