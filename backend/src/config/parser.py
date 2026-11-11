@@ -52,6 +52,14 @@ def load_config(file_path: str) -> WorkflowConfig:
 
 def parse_workflow_spec(data: dict) -> WorkflowSpec:
     """Validate a raw dict (from YAML) into a WorkflowSpec."""
+    if isinstance(data, dict):
+        top_inputs = data.get("inputs")
+        wf = data.get("workflow")
+        if isinstance(top_inputs, dict) and isinstance(wf, dict):
+            if "inputs" not in wf:
+                wf["inputs"] = dict(top_inputs)
+            else:
+                wf["inputs"] = {**top_inputs, **wf["inputs"]}
     try:
         return WorkflowSpec(**data)
     except ValidationError as e:

@@ -17,12 +17,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 version: 1
 
-inputs:
-  repo: "https://github.com/bottlepy/bottle.git"
-  ref: "master"
-  test_command: "python -m unittest discover test"
-  model: "openrouter/cohere/north-mini-code:free"
-  review_model: "openrouter/cohere/north-mini-code:free"
 
 agents:
   # 1. Audit & Inspection Agent
@@ -148,6 +142,12 @@ workflow:
   name: "OSS Test & Security Audit"
   description: "Clones an open source git repository into a secure sandbox, generates edge-case tests, runs test suites, and audits code quality before human review."
   hitl_enabled: true
+  inputs:
+    repo: "https://github.com/bottlepy/bottle.git"
+    ref: "master"
+    test_command: "python -m unittest discover test"
+    model: "openrouter/cohere/north-mini-code:free"
+    review_model: "openrouter/cohere/north-mini-code:free"
   nodes:
     - id: "inspect_repo"
       agent: "inspect_repo"
