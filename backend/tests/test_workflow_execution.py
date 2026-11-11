@@ -10,6 +10,30 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, START, END
 from typing import TypedDict
 
+from src.registry.executor_registry import _EXECUTOR_REGISTRY, register_executor
+from src.registry.base_executor import BaseExecutor
+
+
+# A no-op executor so API tests can run a workflow end to end without the
+# real executors' containers and network calls.
+TEST_EXECUTOR_KEY = "test_agent"
+
+if TEST_EXECUTOR_KEY not in _EXECUTOR_REGISTRY:
+    @register_executor(TEST_EXECUTOR_KEY)
+    class StubAgentExecutor(BaseExecutor):
+        """Completes immediately with a canned message."""
+
+        async def execute(self, node_config, state, context):
+            messages = list(state.get("messages", []))
+            messages.append({"role": "assistant", "content": "stub output"})
+            return {
+                **state,
+                "messages": messages,
+                "current_step": node_config["id"],
+                "status": "completed",
+                "error": None,
+            }
+
 
 class TestConditionalRouting(unittest.TestCase):
     def test_evaluate_condition_keywords(self):
@@ -262,9 +286,9 @@ class TestWorkflowExecutionAndResume(unittest.TestCase):
 
         nt = NodeTypeModel(
             id=str(uuid.uuid4()),
-            type_key="cloud_agent",
-            display_name="Cloud Agent",
-            executor_key="cloud_agent",
+            type_key=TEST_EXECUTOR_KEY,
+            display_name="Test Agent",
+            executor_key=TEST_EXECUTOR_KEY,
             config_schema={},
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
@@ -274,7 +298,7 @@ class TestWorkflowExecutionAndResume(unittest.TestCase):
         agent = AgentModel(
             id="a1",
             name="Test Agent",
-            node_type_key="cloud_agent",
+            node_type_key=TEST_EXECUTOR_KEY,
             params={},
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
@@ -421,7 +445,7 @@ class TestRunStateSummary(unittest.TestCase):
         self.assertIsNone(steps["n2"]["exit_code"])
 
     def test_step_summary_detects_run_without_any_artifacts(self):
-        """A cloud_agent node stamps no artifacts at all, so an artifact scan
+        """A node whose executor stamps no artifacts at all, so an artifact scan
         alone reports a finished step as still pending. `completed_steps`, which
         the dispatcher writes for every node, is the authoritative signal."""
         from src.api.routes.workflows import _summarize_run_state
@@ -472,8 +496,8 @@ class TestRunStateSummary(unittest.TestCase):
         try:
             func = make_node_func(
                 {"id": "n1", "agent_id": "a1"},
-                {"name": "A", "node_type_key": "cloud_agent", "params": {}},
-                {"executor_key": "cloud_agent"},
+                {"name": "A", "node_type_key": TEST_EXECUTOR_KEY, "params": {}},
+                {"executor_key": TEST_EXECUTOR_KEY},
                 ExecutionContext(thread_id="t", event_bus=None, checkpointer=None),
             )
             out = func({"messages": [], "artifacts": {}})
@@ -498,8 +522,8 @@ class TestRunStateSummary(unittest.TestCase):
         try:
             func = make_node_func(
                 {"id": "n1", "agent_id": "a1"},
-                {"name": "A", "node_type_key": "cloud_agent", "params": {}},
-                {"executor_key": "cloud_agent"},
+                {"name": "A", "node_type_key": TEST_EXECUTOR_KEY, "params": {}},
+                {"executor_key": TEST_EXECUTOR_KEY},
                 ExecutionContext(thread_id="t", event_bus=None, checkpointer=None),
             )
             out = func({"messages": [], "artifacts": {}, "completed_steps": ["n1"]})
@@ -623,9 +647,9 @@ class TestReviewGate(unittest.TestCase):
         self.db.add(
             NodeTypeModel(
                 id=str(uuid.uuid4()),
-                type_key="cloud_agent",
-                display_name="Cloud Agent",
-                executor_key="cloud_agent",
+                type_key=TEST_EXECUTOR_KEY,
+                display_name="Test Agent",
+                executor_key=TEST_EXECUTOR_KEY,
                 config_schema={},
                 created_at=datetime.utcnow(),
                 updated_at=datetime.utcnow(),
@@ -635,7 +659,7 @@ class TestReviewGate(unittest.TestCase):
             AgentModel(
                 id="a1",
                 name="Test Agent",
-                node_type_key="cloud_agent",
+                node_type_key=TEST_EXECUTOR_KEY,
                 params={},
                 created_at=datetime.utcnow(),
                 updated_at=datetime.utcnow(),
