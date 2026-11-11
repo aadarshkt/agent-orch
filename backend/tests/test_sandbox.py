@@ -124,6 +124,27 @@ class TestRunArgs(SandboxTestCase):
         self.assertTrue(sandbox.name.startswith("agent-orch-abc12345-coder-"))
         self.assertEqual(args[-3:], ["img:1", "run", "--fast"])
 
+    def test_no_platform_by_default(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SANDBOX_PLATFORM", None)
+            os.environ.pop("DOCKER_DEFAULT_PLATFORM", None)
+            _, args = self._args()
+        self.assertNotIn("--platform", args)
+
+    def test_platform_from_runtime(self):
+        _, args = self._args(platform="linux/amd64")
+        self.assertEqual(args[args.index("--platform") + 1], "linux/amd64")
+        self.assertLess(args.index("--platform"), args.index("img:1"))
+
+    def test_platform_from_env(self):
+        with mock.patch.dict(os.environ, {"DOCKER_DEFAULT_PLATFORM": "linux/amd64"}):
+            os.environ.pop("SANDBOX_PLATFORM", None)
+            _, args = self._args()
+        self.assertEqual(args[args.index("--platform") + 1], "linux/amd64")
+        with mock.patch.dict(os.environ, {"SANDBOX_PLATFORM": "linux/arm64", "DOCKER_DEFAULT_PLATFORM": "linux/amd64"}):
+            _, args = self._args()
+        self.assertEqual(args[args.index("--platform") + 1], "linux/arm64")
+
     def test_container_name_is_sanitized(self):
         sandbox, _ = self._args(name_hint="t/1 node;rm -rf")
         self.assertRegex(sandbox.name, r"^[a-zA-Z0-9][a-zA-Z0-9_.-]+$")

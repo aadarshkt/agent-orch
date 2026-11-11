@@ -10,7 +10,9 @@ import tempfile
 import unittest
 
 from src.config.schema import Source
-from src.tools.git_fetcher import resolve_source, repo_name
+from unittest import mock
+
+from src.tools.git_fetcher import GitError, _git_env, resolve_source, repo_name
 
 
 def _git(args, cwd):
@@ -90,6 +92,46 @@ class TestResolveSource(unittest.TestCase):
         self.assertEqual(len(entries), 1, entries)
         self._resolve("", "out-cache-2")
         self.assertEqual(os.listdir(self.cache), entries)
+
+
+class TestGitAuth(unittest.TestCase):
+    def test_no_token_no_header(self):
+        env = _git_env("")
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertFalse(any("extraheader" in v for v in env.values()))
+
+    def test_token_sent_as_github_header(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GIT_CONFIG_COUNT", None)
+            env = _git_env("tok123")
+        self.assertEqual(env["GIT_CONFIG_COUNT"], "1")
+        self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
+        self.assertTrue(env["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic "))
+        self.assertNotIn("tok123", env["GIT_CONFIG_VALUE_0"])
+
+    def test_token_not_persisted_in_checkout(self):
+        tmp = tempfile.mkdtemp(prefix="agent-orch-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        origin = os.path.join(tmp, "origin")
+        os.makedirs(origin)
+        _git(["init", "-q"], origin)
+        _git(["-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"], origin)
+        _git(["branch", "-M", "main"], origin)
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "secret-token-xyz"}):
+            dest = resolve_source(Source(repo=origin, ref="main"), os.path.join(tmp, "out"), os.path.join(tmp, "c"))
+        with open(os.path.join(dest, ".git", "config")) as f:
+            self.assertNotIn("secret-token-xyz", f.read())
+
+    def test_failure_reports_stderr_and_redacts(self):
+        tmp = tempfile.mkdtemp(prefix="agent-orch-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "secret-token-xyz"}):
+            with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                resolve_source(Source(repo=os.path.join(tmp, "nope"), ref="main"),
+                               os.path.join(tmp, "out"), os.path.join(tmp, "c"))
+        self.assertIsInstance(ctx.exception, GitError)
+        self.assertIn("git fetch failed", str(ctx.exception))
+        self.assertNotIn("secret-token-xyz", str(ctx.exception))
 
 
 class TestRepoName(unittest.TestCase):

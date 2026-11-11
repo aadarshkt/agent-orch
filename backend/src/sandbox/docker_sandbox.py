@@ -8,11 +8,17 @@ Each run is a fresh `docker run` with:
     --pids-limit=256                    a fork bomb hits a wall, not the host
     --memory / --memory-swap / --cpus   bounded resources, swap included
     -v <workspace>:/workspace           the only host path it can see
+    --platform (optional)               pin the image architecture
 
 The host's Docker socket is never mounted: a process that can reach the daemon
 can start a privileged container and own the host. The orchestrator itself
 does talk to the daemon (resolved by the docker CLI from DOCKER_HOST or the
 active context), but nothing it hands the sandbox leads back to it.
+
+The platform comes from the runtime's `platform` field, else SANDBOX_PLATFORM,
+else DOCKER_DEFAULT_PLATFORM. On Apple Silicon, `linux/amd64` lets Docker run
+an amd64-only image under Rosetta/QEMU instead of failing with "no matching
+manifest for linux/arm64/v8" (exit 125).
 
 Containers are named, so a timed-out run is removed with `docker rm -f`.
 Killing the docker client alone would leave the container running unbounded.
@@ -35,6 +41,11 @@ DEFAULT_PIDS_LIMIT = 256
 DEFAULT_MEMORY = os.getenv("SANDBOX_DEFAULT_MEMORY", "4g")
 DEFAULT_CPUS = os.getenv("SANDBOX_DEFAULT_CPUS", "2")
 CONTAINER_WORKSPACE = "/workspace"
+
+
+def default_platform() -> Optional[str]:
+    """The platform to pin when the runtime doesn't name one (None: let Docker pick)."""
+    return os.getenv("SANDBOX_PLATFORM") or os.getenv("DOCKER_DEFAULT_PLATFORM") or None
 
 HARDENING_FLAGS = [
     "--cap-drop=ALL",
@@ -86,6 +97,7 @@ class DockerSandbox(BaseSandbox):
         memory: str,
         pids_limit: int,
         docker_bin: str = "docker",
+        platform: Optional[str] = None,
     ):
         super().__init__(workspace)
         self.image = image
@@ -95,11 +107,14 @@ class DockerSandbox(BaseSandbox):
         self.memory = memory
         self.pids_limit = pids_limit
         self.docker_bin = docker_bin
+        self.platform = platform
 
     def run_args(self, command: List[str]) -> List[str]:
         """The full `docker run` invocation for `command`."""
         check_mount_source(self.workspace)
         args = [self.docker_bin, "run", "--rm", "--name", self.name]
+        if self.platform:
+            args += ["--platform", self.platform]
         args += HARDENING_FLAGS
         args += [f"--pids-limit={self.pids_limit}"]
         args += ["--cpus", str(self.cpus)]
@@ -174,6 +189,7 @@ class DockerSandboxProvider(BaseSandboxProvider):
         env_file: Optional[str] = None,
         resource_limits: Optional[Dict] = None,
         name_hint: str = "",
+        platform: Optional[str] = None,
     ) -> DockerSandbox:
         """Prepare a sandbox around an empty `workspace`.
 
@@ -199,6 +215,7 @@ class DockerSandboxProvider(BaseSandboxProvider):
             memory=str(limits.get("memory") or DEFAULT_MEMORY),
             pids_limit=int(limits.get("pids") or DEFAULT_PIDS_LIMIT),
             docker_bin=self.docker_bin,
+            platform=platform or default_platform(),
         )
 
 

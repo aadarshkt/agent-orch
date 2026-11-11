@@ -176,6 +176,7 @@ class CliAgentExecutor(BaseExecutor):
             env_file=os.path.join(node_dir, ".agent", "env"),
             resource_limits=runtime.resource_limits or {},
             name_hint=f"{(context.thread_id or '')[:8]}-{node_id}",
+            platform=getattr(runtime, "platform", None),
         )
         await self._emit(context, f"[{agent_name}] Workspace: {node_dir}")
 

@@ -3,7 +3,7 @@ langgraph-checkpoint-postgres
 langchain-core
 pydantic
 pyyaml
-psycopg
+psycopg[binary]
 psycopg-pool
 fastapi
 uvicorn

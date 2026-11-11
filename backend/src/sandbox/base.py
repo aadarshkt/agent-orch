@@ -128,5 +128,6 @@ class BaseSandboxProvider(ABC):
         env_file: Optional[str] = None,
         resource_limits: Optional[Dict] = None,
         name_hint: str = "",
+        platform: Optional[str] = None,
     ) -> BaseSandbox:
         """Prepare a sandbox around `workspace`, a host directory it fully owns."""

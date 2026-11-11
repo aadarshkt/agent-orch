@@ -64,6 +64,7 @@ class RuntimeConfig(BaseModel):
     env: Dict[str, str] = Field(default_factory=dict)
     required_env: List[str] = Field(default_factory=list)  # env vars that must be present
     resource_limits: Optional[Dict[str, Any]] = None  # {"cpus": "1", "memory": "512m"}
+    platform: Optional[str] = None          # e.g. "linux/amd64"; see docker_sandbox
     timeout: int = 300
 
 

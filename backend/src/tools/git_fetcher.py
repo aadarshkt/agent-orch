@@ -6,9 +6,13 @@ prompt) is described by one type: ``Source { repo, ref, path }``.  This module
 turns a Source into a local path by checking the repo out at ``ref`` (branch,
 tag or sha) into a per-run cache and then copying ``path`` out of it.
 
-Credentials are expected to be configured for the host git client (the backend
-runs the git commands); no credential handling lives here.
+Private GitHub repos: when GITHUB_TOKEN is set, https://github.com fetches
+send it as an Authorization header passed through git's GIT_CONFIG_* env
+variables. It never lands in argv, the remote URL or .git/config, so the
+checkout (whose .git is copied into the sandbox) carries no secret. Without a
+token, the host git client's own credentials apply.
 """
+import base64
 import hashlib
 import os
 import shutil
@@ -18,6 +22,8 @@ from typing import Dict
 
 from src.config.schema import Source
 
+
+GITHUB_TOKEN_ENV = "GITHUB_TOKEN"
 
 _CHECKOUT_LOCKS: Dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -106,12 +112,47 @@ def _clone_at_ref(repo: str, ref: str, dest: str) -> None:
 
 
 def _git(args, cwd: str) -> None:
-    subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-    )
+    token = os.getenv(GITHUB_TOKEN_ENV, "")
+    try:
+        subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            env=_git_env(token),
+        )
+    except subprocess.CalledProcessError as e:
+        stderr = (e.stderr or b"").decode(errors="replace").strip()
+        if token:
+            stderr = stderr.replace(token, "***")
+        hint = ""
+        if not token and any(m in stderr for m in ("could not read Username", "Authentication failed", "Repository not found")):
+            hint = f" (private repo? set {GITHUB_TOKEN_ENV})"
+        # Keep CalledProcessError so callers' fallbacks still catch it, but
+        # make the message say why git failed instead of just the exit code.
+        raise GitError(e.returncode, e.cmd, f"git {args[0]} failed ({e.returncode}): {stderr}{hint}") from None
+
+
+class GitError(subprocess.CalledProcessError):
+    def __init__(self, returncode, cmd, message: str):
+        super().__init__(returncode, cmd)
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def _git_env(token: str) -> Dict[str, str]:
+    env = dict(os.environ)
+    # Fail fast instead of hanging on a credential prompt nobody can answer.
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        n = int(env.get("GIT_CONFIG_COUNT") or 0)
+        env["GIT_CONFIG_COUNT"] = str(n + 1)
+        env[f"GIT_CONFIG_KEY_{n}"] = "http.https://github.com/.extraheader"
+        env[f"GIT_CONFIG_VALUE_{n}"] = f"AUTHORIZATION: basic {basic}"
+    return env
 
 
 def _copy_contents(src: str, dest: str) -> None:
