@@ -50,12 +50,11 @@ runtimes:
     command: ["/agent/run.sh"]
     env:
       # Any OpenRouter id; `:free` models cost 0. Override per agent.
-      # Free pools are shared and get saturated, so the agent retries on 429.
-      # Check availability first — e.g. nvidia/nemotron-3.5-lightning:free and
-      # z-ai/glm-5.2:free are frequently rate-limited/queued.
-      # Code:    cohere/north-mini-code:free (default), poolside/laguna-s-2.1:free
-      # General: nvidia/nemotron-3.5-lightning:free, z-ai/glm-5.2:free
-      OPENROUTER_MODEL: "cohere/north-mini-code:free"
+      # Free pools are shared and get saturated, so pass a comma-separated
+      # fallback chain: the agent retries, then moves to the next model.
+      # List current free ids: curl -s https://openrouter.ai/api/v1/models
+      # Avoid google/* if a Google BYOK key is set on the OpenRouter account.
+      OPENROUTER_MODEL: "nvidia/nemotron-3-ultra-550b-a55b:free,cohere/north-mini-code:free,nvidia/nemotron-3.5-lightning:free,baidu/ernie-5.5-flash-preview:free"
     required_env: [OPENROUTER_API_KEY]
     timeout: 600
 

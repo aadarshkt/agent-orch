@@ -124,6 +124,16 @@ class TestRunArgs(SandboxTestCase):
         self.assertTrue(sandbox.name.startswith("agent-orch-abc12345-coder-"))
         self.assertEqual(args[-3:], ["img:1", "run", "--fast"])
 
+    def test_overrides_entrypoint_when_command_present(self):
+        sandbox = self.provider.create(self.workspace, "img:1")
+        args_with_cmd = sandbox.run_args(["sh", "-lc", "echo hi"])
+        self.assertIn("--entrypoint", args_with_cmd)
+        self.assertEqual(args_with_cmd[args_with_cmd.index("--entrypoint") + 1], "")
+        self.assertLess(args_with_cmd.index("--entrypoint"), args_with_cmd.index("img:1"))
+
+        args_empty = sandbox.run_args([])
+        self.assertNotIn("--entrypoint", args_empty)
+
     def test_no_platform_by_default(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SANDBOX_PLATFORM", None)
@@ -333,7 +343,9 @@ class TestCliAgentRunsInSandbox(SandboxTestCase):
 
         self.assertEqual(result["artifacts"]["coder_artifacts"], [])
         self.assertEqual(result["artifacts"]["coder_outputs"], {})
-        self.assertEqual(self.store.list_artifacts("thread-1"), [])
+        # Only the node's own artifacts matter here; its run record (prompt,
+        # log) lives under coder--run and is written by the backend, not the agent.
+        self.assertEqual(self.store.list_artifacts("thread-1", "coder"), [])
 
     def test_failed_container_fails_the_node(self):
         with mock.patch.dict(os.environ, {"FAKE_EXIT": "2"}):

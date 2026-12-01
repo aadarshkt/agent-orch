@@ -1137,44 +1137,6 @@
    is shown as an HTTP method + path so it can be reproduced by hand in curl.
    ========================================================================== */
 
-.dash-section + .dash-section {
-  margin-top: var(--space-8);
-}
-
-.dash-section-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.dash-section-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-tight);
-}
-
-/* Count strip across the top of the console. */
-.stat-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  margin-bottom: var(--space-6);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.stat-cell {
-  padding: var(--space-4) var(--space-5);
-}
-
-.stat-cell + .stat-cell {
-  border-left: 1px solid var(--line);
-}
-
 /* Toolbar between a panel header and its scrollable body (log, table, ...). */
 .panel-toolbar {
   display: flex;
@@ -1437,62 +1399,320 @@
   tab-size: 2;
 }
 
-/* ── Workflow list ────────────────────────────────────────────────────────── */
+/* ── Console shell ────────────────────────────────────────────────────────
+   A master–detail layout that fills the viewport below the navbar: workflows
+   on the left, the selected workflow and its run on the right. Each pane
+   scrolls on its own, so the run view never sits below a screenful of cards. */
 
-.workflow-list-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: var(--space-4);
-}
-
-/* A grid item defaults to `min-width: auto`, which lets its content dictate a
-   width wider than the track. Pinning it to 0 lets the card actually shrink to
-   the 340px floor and lets the endpoint path wrap inside it. */
-.workflow-list-card {
+.dash-page {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  min-width: 0;
-  transition: border-color var(--dur-2) var(--ease),
-    background var(--dur-2) var(--ease);
+  width: 100%;
+  max-width: var(--container-wide);
+  height: calc(100dvh - var(--nav-h));
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-6);
 }
 
-.workflow-list-card:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
-}
-
-.workflow-list-card-header {
+.dash-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-}
-
-.workflow-list-card-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-tight);
-}
-
-.workflow-list-card-meta {
-  display: flex;
-  gap: var(--space-2);
+  flex-wrap: wrap;
   flex: none;
 }
 
-/* Pins the actions to the bottom so cards of unequal content stay aligned. */
-.workflow-list-card-actions {
+.dash-header-title {
   display: flex;
-  gap: var(--space-2);
-  margin-top: auto;
+  align-items: baseline;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
-/* Divider above the per-workflow run history. */
-.workflow-list-card-runs {
-  margin-top: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
+.dash-header-title .page-title {
+  margin-bottom: 0;
+}
+
+.dash-header-stats {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+.dash-shell {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: var(--space-4);
+  flex: 1;
+  min-height: 0;
+}
+
+/* Left rail */
+.dash-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dash-rail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.dash-rail-head .filter-input {
+  min-width: 0;
+  max-width: none;
+}
+
+.dash-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+}
+
+.dash-rail-empty {
+  padding: var(--space-4);
+}
+
+.dash-rail-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+
+.dash-rail-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.dash-rail-item-active {
+  border-color: var(--line-accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.dash-rail-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-rail-item-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+/* Right pane */
+.dash-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.dash-detail-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: none;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.dash-detail-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.dash-detail-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* One line by default; the full text is in the rail item's tooltip. */
+.dash-detail-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-detail-endpoints {
+  display: flex;
+  gap: var(--space-2) var(--space-5);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* Recent runs as a horizontal strip of fixed-width cards. */
+.run-strip {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding-bottom: var(--space-1);
+}
+
+.run-strip .run-item {
+  flex: none;
+  width: 210px;
+}
+
+.dash-detail-gate {
+  flex: none;
+  padding: var(--space-4) var(--space-5) 0;
+}
+
+/* Run tabs */
+.dash-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  flex-wrap: wrap;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.dash-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: -1px;
+  padding: var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
+}
+
+.dash-tab:hover {
+  color: var(--text);
+}
+
+.dash-tab-active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.dash-tab-count {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-3);
+}
+
+.dash-tabs-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  padding: var(--space-2) 0;
+}
+
+/* The active tab takes whatever height is left; the log fills it. */
+.dash-tab-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 280px;
+}
+
+.dash-tab-empty {
+  padding: var(--space-8) var(--space-5);
+  text-align: center;
+}
+
+.dash-live {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.dash-live .event-log {
+  flex: 1;
+  max-height: none;
+}
+
+/* Run details: one key/value row per field, two columns of rows when wide. */
+.run-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.kv-table {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.kv-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.kv-key {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.kv-value {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.kv-value-empty {
+  color: var(--text-3);
 }
 
 /* ========================================================================== */
@@ -1527,7 +1747,7 @@
 
 .event-log-entry {
   display: grid;
-  grid-template-columns: 68px 72px minmax(0, 0.7fr) minmax(0, 1fr) auto;
+  grid-template-columns: 68px 72px minmax(0, 0.7fr) minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-4);
@@ -1711,55 +1931,15 @@
   white-space: nowrap;
 }
 
-/* Run-level metadata: the identifiers and timestamps you need to follow up on
-   a run from the CLI or the database. */
-.run-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--space-5);
-  padding: var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-
-.run-meta-cell {
-  min-width: 0;
-}
-
-.run-meta-key {
-  margin-bottom: var(--space-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-
-.run-meta-value {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.run-meta-value-empty {
-  color: var(--text-3);
-}
-
 /* High-level progress: the run as a sequence of steps, with each step's raw
    output collapsed underneath it. This is the view a user reads by default —
    the event stream above it is the drill-down, not the other way round. */
 .run-progress {
-  margin-bottom: var(--space-5);
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
+  padding: var(--space-4) var(--space-5);
+}
+
+.run-progress > .alert {
+  margin-bottom: var(--space-3);
 }
 
 .run-progress-head {
@@ -1837,6 +2017,11 @@
   transition: color var(--dur-2) var(--ease);
 }
 
+.run-step-detail-count {
+  margin-left: var(--space-2);
+  text-transform: none;
+}
+
 .run-step-detail > summary:hover {
   color: var(--text);
 }
@@ -1844,6 +2029,153 @@
 .run-step-detail-body {
   margin-top: var(--space-2);
   min-width: 0;
+}
+
+/* A step that was never reached in a finished run. */
+.run-step-skipped {
+  opacity: 0.55;
+}
+
+.run-step-section {
+  margin-top: var(--space-3);
+  min-width: 0;
+}
+
+.run-step-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.run-step-error {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+}
+
+.run-step-error .run-step-section-title {
+  margin-top: 0;
+  color: var(--danger);
+}
+
+.run-step-error-text {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--danger);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.run-step-log {
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  background: #000;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-2);
+}
+
+.run-step-log-line {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: var(--space-3);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.run-step-log-error {
+  color: var(--danger);
+}
+
+.chip-button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+
+.chip-button:hover,
+.chip-active {
+  border-color: var(--line-accent);
+  color: var(--text);
+}
+
+.chip-meta {
+  color: var(--text-3);
+}
+
+.artifact-viewer {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.artifact-viewer-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.artifact-viewer-body {
+  max-height: 480px;
+}
+
+.artifact-viewer-error {
+  color: var(--danger);
+}
+
+.failure-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.failure-summary-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.failure-summary-error {
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.event-log-filter {
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.event-node_started .event-log-type {
+  color: var(--info);
+}
+.event-node_finished .event-log-type {
+  color: var(--success);
 }
 
 .run-step-output {
@@ -1920,34 +2252,6 @@
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-.run-nodes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-}
-
-.run-node {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-
-.run-node-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.run-node-id {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text);
 }
 
 .run-commit {
@@ -3052,10 +3356,26 @@
   /* Drop the node column before the payload — the payload is the information,
      the node column is only an index into it. */
   .event-log-entry {
-    grid-template-columns: 62px 66px minmax(0, 1fr) auto;
+    grid-template-columns: 62px 66px minmax(0, 1fr);
   }
   .event-log-node {
     display: none;
+  }
+  /* Run console: one column, back to normal page scrolling. */
+  .dash-page {
+    height: auto;
+  }
+  .dash-shell {
+    grid-template-columns: 1fr;
+  }
+  .dash-rail-list {
+    max-height: 220px;
+  }
+  .dash-detail {
+    overflow: visible;
+  }
+  .dash-live .event-log {
+    max-height: 420px;
   }
 }
 
@@ -3100,23 +3420,16 @@
     left: 0;
     transform: translateX(-30%);
   }
-  /* Run console: stack the count strip, and give the log payload its own full
-     width row under a time/type/copy meta line. The payload is the content;
-     the meta line is the index into it. */
-  .stat-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .dash-page {
+    padding: var(--space-4);
   }
-  .stat-cell:nth-child(odd) {
-    border-left: 0;
-  }
-  .stat-cell:nth-child(n + 3) {
-    border-top: 1px solid var(--line);
-  }
+  /* Give the log payload its own full width row under a time/type/copy meta
+     line. The payload is the content; the meta line is the index into it. */
   .event-log-entry {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
-      'time type copy'
-      'data data data';
+      'time type'
+      'data data';
     row-gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
   }
@@ -3128,9 +3441,6 @@
   }
   .event-log-data {
     grid-area: data;
-  }
-  .event-log-entry > .btn-copy {
-    grid-area: copy;
   }
   .filter-input {
     max-width: none;

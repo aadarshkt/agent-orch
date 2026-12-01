@@ -555,11 +555,29 @@ def _terminal_status(values: Dict[str, Any]) -> tuple:
     looking healthy after a later one failed.
     """
     values = values or {}
+    failure = run_failure(values)
+    if failure:
+        return "failed", f"{failure['step']}: {failure['error']}"
     graph_status = values.get("status")
     node_error = values.get("error")
     if node_error or graph_status in ("failed", "error", "failure"):
         return "failed", node_error or f"A step failed (status '{graph_status}')"
     return "completed", None
+
+
+def run_failure(values: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The first step that failed and why, or None.
+
+    The first failure is the one to debug: anything after it ran on a failure
+    branch (a postmortem, a notify) or on its fallout.
+    """
+    failed = (values or {}).get("failed_steps") or []
+    if not failed:
+        return None
+    step = failed[0]
+    artifacts = values.get("artifacts") or {}
+    error = artifacts.get(f"{step}_error") or "failed without an error message"
+    return {"step": step, "error": error}
 
 
 #: Run statuses that will never execute another node. A checkpoint left over
@@ -592,6 +610,7 @@ def _summarize_run_state(
             "pr_url": artifacts.get(f"{node_id}_pr_url"),
             "outputs": artifacts.get(f"{node_id}_outputs") or {},
             "workspace": artifacts.get(f"{node_id}_workspace"),
+            "repos": artifacts.get(f"{node_id}_repos") or [],
         }
     steps = _summarize_steps(config, artifacts, next_steps, run_status, values)
     return {
@@ -602,6 +621,7 @@ def _summarize_run_state(
         "next": list(next_steps or []),
         "inputs": values.get("inputs") or {},
         "pr_url": run_pr_url(artifacts),
+        "failure": run_failure(values),
         "steps": steps,
         "nodes": nodes,
     }
@@ -662,10 +682,11 @@ def _summarize_steps(
     holds rather than from a separate log, so it stays truthful after a reload.
 
       completed  the node ran and exited 0
-      failed     the node ran and exited non-zero
+      failed     the node ran and failed (non-zero exit, error, or exception)
       running    the node is executing right now
       waiting    the run is paused at this node's approval gate
       pending    the node has not started
+      skipped    the run is over and the graph never routed to the node
     """
     next_set = set(next_steps or ())
     values = values or {}
@@ -683,7 +704,9 @@ def _summarize_steps(
             key.startswith(f"{node_id}_") for key in artifacts
         )
 
-        if exit_code is not None and exit_code != 0:
+        if artifacts.get(f"{node_id}_status") == "failed" or (
+            exit_code is not None and exit_code != 0
+        ):
             status = "failed"
         elif has_run:
             status = "completed"
@@ -692,6 +715,8 @@ def _summarize_steps(
         elif node_id in next_set:
             # The graph is paused in front of this node, so it has not run yet.
             status = "waiting" if run_status == "paused" else "running"
+        elif run_status in TERMINAL_RUN_STATUSES:
+            status = "skipped"
         else:
             status = "pending"
 
@@ -703,6 +728,12 @@ def _summarize_steps(
                 "exit_code": exit_code,
                 "requires_approval": bool(node.requires_approval),
                 "artifact_count": len(artifacts.get(f"{node_id}_artifacts") or []),
+                "started_at": artifacts.get(f"{node_id}_started_at"),
+                "finished_at": artifacts.get(f"{node_id}_finished_at"),
+                "duration_ms": artifacts.get(f"{node_id}_duration_ms"),
+                "error": artifacts.get(f"{node_id}_error")
+                or (values.get("error") if status == "failed" and node_id == failed_step else None),
+                "traceback": artifacts.get(f"{node_id}_traceback"),
             }
         )
 
@@ -767,6 +798,7 @@ def run_workflow_sync(
                 "artifacts": {},
                 "approval_status": "pending",
                 "completed_steps": [],
+                "failed_steps": [],
                 "inputs": dict(inputs or {}),
             }
             _update_execution_status(thread_id, status="running", current_step="start")
@@ -795,12 +827,9 @@ def run_workflow_sync(
             step_name = list(event.keys())[0] if event else "unknown"
             if step_name == "__interrupt__":
                 continue
+            # The dispatcher already published node_started / node_finished /
+            # node_failed with the real outcome; this only tracks position.
             _update_execution_status(thread_id, current_step=step_name)
-            event_bus.publish_sync(
-                thread_id,
-                {"event": "agent", "data": f"Completed step: {step_name}"},
-                loop=loop,
-            )
 
         state = graph.get_state(config_dict)
         if state.next:

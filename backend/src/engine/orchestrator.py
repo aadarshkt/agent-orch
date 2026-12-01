@@ -6,7 +6,11 @@ The make_node_func is a thin dispatcher that resolves:
 and delegates execution entirely to the executor.
 """
 import asyncio
-from typing import Callable, Any, Dict
+import dataclasses
+import time
+import traceback
+from datetime import datetime, timezone
+from typing import Callable, Any, Dict, Optional
 from langgraph.graph import StateGraph, START, END
 from src.config.schema import WorkflowConfig
 from src.engine.state import WorkflowState
@@ -31,16 +35,29 @@ def make_node_func(
         context: Runtime dependencies (event bus, thread_id, etc.)
     """
 
+    node_id = node_config["id"]
+    executor_key = node_type_data["executor_key"]
+    node_context = dataclasses.replace(context, node_id=node_id) if context else None
+
+    def emit(event: str, data: str, level: str = "info") -> None:
+        bus = getattr(context, "event_bus", None)
+        if bus:
+            bus.publish_sync(
+                context.thread_id,
+                {"event": event, "node": node_id, "level": level, "data": data},
+            )
+
     def node_func(state: WorkflowState) -> WorkflowState:
+        started = time.time()
+        emit("node_started", f"Started {node_id} ({agent_data['name']}, {executor_key})")
         try:
-            executor_key = node_type_data["executor_key"]
             executor = get_executor(executor_key)
 
             # Build the config dict the executor receives. Params are rendered
             # against the run inputs here, so every executor sees concrete
             # values and none of them needs to know about templating.
             exec_config = {
-                "id": node_config["id"],
+                "id": node_id,
                 "type": agent_data["node_type_key"],
                 "agent_name": agent_data["name"],
                 "params": render(
@@ -49,7 +66,7 @@ def make_node_func(
                 ),
             }
 
-            print(f"Executing node: {exec_config['id']} "
+            print(f"Executing node: {node_id} "
                   f"(agent: {exec_config['agent_name']}, "
                   f"executor: {executor_key})")
 
@@ -57,7 +74,7 @@ def make_node_func(
             loop = asyncio.new_event_loop()
             try:
                 result = loop.run_until_complete(
-                    executor.execute(exec_config, dict(state), context)
+                    executor.execute(exec_config, dict(state), node_context)
                 )
             finally:
                 loop.close()
@@ -65,25 +82,81 @@ def make_node_func(
             # Record that this node finished, whatever the executor chose to
             # write. This is the only place every node passes through, so it is
             # the only reliable place to answer "which steps have run".
-            node_id = exec_config["id"]
             completed = list(result.get("completed_steps") or [])
             if node_id not in completed:
                 completed.append(node_id)
             result["completed_steps"] = completed
 
+            failed = result.get("status") in FAILED_STATUSES or bool(result.get("error"))
+            result = _record_outcome(
+                result, node_id, started,
+                status="failed" if failed else "completed",
+                error=result.get("error") if failed else None,
+            )
+            if failed:
+                emit("node_failed", f"{node_id} failed: {result.get('error') or 'no error message'}", "error")
+            else:
+                emit("node_finished", f"{node_id} finished in {_fmt_duration(started)}")
             return result
 
         except Exception as e:
-            print(f"Error executing node {node_config['id']}: {str(e)}")
+            print(f"Error executing node {node_id}: {str(e)}")
+            emit("node_failed", f"{node_id} failed: {e}", "error")
             # Preserve upstream state (messages/artifacts) on failure.
-            return {
-                **state,
-                "error": str(e),
-                "status": "failed",
-                "current_step": node_config["id"],
-            }
+            return _record_outcome(
+                {
+                    **state,
+                    "error": str(e),
+                    "status": "failed",
+                    "current_step": node_id,
+                },
+                node_id, started,
+                status="failed", error=str(e), tb=traceback.format_exc(),
+            )
 
     return node_func
+
+
+FAILED_STATUSES = ("failed", "error", "failure")
+
+
+def _fmt_duration(started: float) -> str:
+    return f"{time.time() - started:.1f}s"
+
+
+def _record_outcome(
+    result: Dict[str, Any],
+    node_id: str,
+    started: float,
+    status: str,
+    error: Optional[str] = None,
+    tb: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Stamp a node's timing and outcome into its own artifact keys.
+
+    `status` and `error` on the state are single slots that the next node
+    overwrites, so the per-node record is what survives to the end of the run.
+    `failed_steps` accumulates so a failure branch that recovers cleanly still
+    leaves the run marked as failed.
+    """
+    finished = time.time()
+    artifacts = dict(result.get("artifacts") or {})
+    artifacts[f"{node_id}_started_at"] = _iso(started)
+    artifacts[f"{node_id}_finished_at"] = _iso(finished)
+    artifacts[f"{node_id}_duration_ms"] = int((finished - started) * 1000)
+    artifacts[f"{node_id}_status"] = status
+    if error:
+        artifacts[f"{node_id}_error"] = error
+    if tb:
+        artifacts[f"{node_id}_traceback"] = tb
+    failed_steps = list(result.get("failed_steps") or [])
+    if status == "failed" and node_id not in failed_steps:
+        failed_steps.append(node_id)
+    return {**result, "artifacts": artifacts, "failed_steps": failed_steps}
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
 
 
 def evaluate_condition(condition: str, state: WorkflowState) -> bool:

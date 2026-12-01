@@ -227,11 +227,17 @@ class CliAgentExecutor(BaseExecutor):
         env = self._build_env(runtime, env_overrides)
         self._check_required_env(runtime, env)
         self._write_env_file(node_dir, env)
+        await self._store_run_record(context, agent_name, node_id, node_dir)
 
         await self._docker_login(context)
         await self._emit(context, f"[{agent_name}] Running {runtime.image}...")
 
+        # Kept here too: a sandbox that times out returns no output, and the
+        # partial log is exactly what explains the timeout.
+        streamed: List[str] = []
+
         async def stream(line: str) -> None:
+            streamed.append(line)
             await self._emit(context, line)
 
         try:
@@ -241,6 +247,7 @@ class CliAgentExecutor(BaseExecutor):
             return_code, output = result.exit_code, result.output
         except TimeoutError:
             await self._emit(context, f"[{agent_name}] Timed out after {timeout}s.")
+            await self._store_run_log(context, agent_name, node_id, "\n".join(streamed))
             await self._store_artifacts(
                 context, agent_name, node_id, self._collect_artifacts(node_dir, artifact_globs)
             )
@@ -254,6 +261,7 @@ class CliAgentExecutor(BaseExecutor):
 
         found = self._collect_artifacts(node_dir, artifact_globs)
         await self._store_artifacts(context, agent_name, node_id, found)
+        await self._store_run_log(context, agent_name, node_id, output)
         status = "completed" if return_code == 0 else "failed"
         await self._emit(context, f"[{agent_name}] Finished (exit {return_code}).")
 
@@ -327,6 +335,48 @@ class CliAgentExecutor(BaseExecutor):
                 )
         except Exception as e:
             await self._emit(context, f"[{agent_name}] Artifact upload failed: {e}")
+
+    async def _store_run_record(
+        self, context: ExecutionContext, agent_name: str, node_id: str, node_dir: str
+    ) -> None:
+        """Keep what the agent was given (prompt, run inputs, incident) so a
+        run can be debugged from the API after its workspace is gone.
+
+        Stored under `<node>--run`, not the node itself: downstream nodes mount
+        a node's artifacts as their context, and these must not leak into it.
+        The env file is never stored; it holds secrets.
+        """
+        agent_dir = os.path.join(node_dir, ".agent")
+        files = {
+            "prompt.md": os.path.join(agent_dir, "prompt.md"),
+            "inputs.json": os.path.join(agent_dir, "context", "inputs.json"),
+            "incident.md": os.path.join(agent_dir, "context", "incident.md"),
+        }
+        try:
+            store = get_artifact_store()
+            for name, path in files.items():
+                if os.path.isfile(path):
+                    with open(path, "rb") as f:
+                        content = f.read()
+                    await asyncio.to_thread(
+                        store.upload, context.thread_id, run_record_node(node_id), name, content
+                    )
+        except Exception as e:
+            await self._emit(context, f"[{agent_name}] Storing run inputs failed: {e}")
+
+    async def _store_run_log(
+        self, context: ExecutionContext, agent_name: str, node_id: str, output: str
+    ) -> None:
+        """The container's full output, as one file next to its inputs."""
+        if not output:
+            return
+        try:
+            await asyncio.to_thread(
+                get_artifact_store().upload,
+                context.thread_id, run_record_node(node_id), "output.log", output.encode(),
+            )
+        except Exception as e:
+            await self._emit(context, f"[{agent_name}] Storing run log failed: {e}")
 
     async def _mount_upstream_artifacts(
         self, node_dir: str, state: Dict[str, Any], thread_id: Optional[str] = None
@@ -415,11 +465,19 @@ class CliAgentExecutor(BaseExecutor):
     async def _emit(self, context: ExecutionContext, data: str) -> None:
         if context.event_bus:
             await context.event_bus.publish(
-                context.thread_id, {"event": "agent", "data": data}
+                context.thread_id, {"event": "agent", "node": context.node_id, "data": data}
             )
 
 
 # ── module-level helpers ─────────────────────────────────────
+
+#: Suffix of the pseudo-node that holds a node's own inputs and log.
+RUN_RECORD_SUFFIX = "--run"
+
+
+def run_record_node(node_id: str) -> str:
+    return f"{node_id}{RUN_RECORD_SUFFIX}"
+
 
 def repositories(raw) -> List[Source]:
     """Coerce a list of raw Source dicts into Source models."""

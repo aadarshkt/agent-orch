@@ -39,14 +39,34 @@ def list_run_artifacts(thread_id: str, db: Session = Depends(get_db)):
     ]
 
 
+#: Extensions the monitor can show as text. Served as text/plain when viewed
+#: inline, so the browser never renders an artifact as a page.
+TEXT_EXTENSIONS = (".md", ".patch", ".diff", ".json", ".log", ".txt", ".yaml", ".yml", ".py", ".sh")
+
+
 @router.get("/{thread_id}/artifacts/{node_id}/{filename}")
 def download_run_artifact(
-    thread_id: str, node_id: str, filename: str, db: Session = Depends(get_db)
+    thread_id: str,
+    node_id: str,
+    filename: str,
+    inline: bool = False,
+    db: Session = Depends(get_db),
 ):
-    """The artifact's bytes, or a redirect to a presigned URL when stored in S3."""
+    """The artifact's bytes, or a redirect to a presigned URL when stored in S3.
+
+    `inline=1` returns the bytes directly as text for the run monitor to show,
+    even from S3, instead of an attachment download.
+    """
     _require_run(thread_id, db)
     store = get_artifact_store()
     try:
+        if inline:
+            content = store.download(thread_id, node_id, filename)
+            return Response(
+                content,
+                media_type="text/plain; charset=utf-8",
+                headers={"Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"},
+            )
         if store.redirect_downloads:
             if not store.exists(thread_id, node_id, filename):
                 raise ArtifactNotFound(filename)

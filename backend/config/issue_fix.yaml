@@ -173,8 +173,11 @@ workflow:
     ref: "main"
     setup_command: "pip install -q pytest"
     test_command: "python -m pytest -q"
-    model: "openrouter/poolside/laguna-s-2.1:free"
-    review_model: "google/gemma-4-31b-it:free"
+    # Free-tier only. Aider takes a single model (prefixed with openrouter/).
+    model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    # Comma-separated fallback chain, tried in order on 429/5xx/timeouts.
+    # Avoid google/* here: with a BYOK Google key OpenRouter routes it to that key.
+    review_model: "nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-super-vl:free,baidu/ernie-5.5-flash-preview:free,nvidia/nemotron-3.5-lightning:free,cohere/north-mini-code:free"
 
   triggers:
     - source: sentry

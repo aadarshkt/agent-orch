@@ -154,6 +154,22 @@ class TestTerminalStatusInference(unittest.TestCase):
             ("failed", "boom"),
         )
 
+    def test_failure_branch_that_recovers_still_fails_the_run(self):
+        """triage fails, postmortem then succeeds and clears status/error. The
+        run must still read as failed, naming the step that broke."""
+        from src.api.routes.workflows import _terminal_status
+
+        values = {
+            "status": "completed",
+            "error": None,
+            "failed_steps": ["triage"],
+            "artifacts": {"triage_error": "git fetch failed (128): Repository not found"},
+        }
+        self.assertEqual(
+            _terminal_status(values),
+            ("failed", "triage: git fetch failed (128): Repository not found"),
+        )
+
     def test_a_failed_node_really_does_drain_to_end(self):
         """Guards the assumption behind the check: the graph ends normally even
         when the node failed, which is exactly why END alone is not proof."""
@@ -574,6 +590,31 @@ class TestRunStateSummary(unittest.TestCase):
         }
         self.assertEqual(steps["n1"], "completed")
         self.assertEqual(steps["n2"], "failed")
+
+    def test_step_summary_reports_recorded_failure_and_skips(self):
+        """A node's own recorded status wins over the run's last-writer slots,
+        and nodes a finished run never reached are skipped, not pending."""
+        from src.api.routes.workflows import _summarize_run_state
+
+        values = {
+            "status": "completed",
+            "completed_steps": ["n1"],
+            "failed_steps": ["n1"],
+            "artifacts": {
+                "n1_status": "failed",
+                "n1_error": "Repository not found",
+                "n1_traceback": "Traceback ...",
+                "n1_duration_ms": 1200,
+            },
+        }
+        summary = _summarize_run_state(self._config(), values, (), run_status="failed")
+        steps = {s["id"]: s for s in summary["steps"]}
+        self.assertEqual(steps["n1"]["status"], "failed")
+        self.assertEqual(steps["n1"]["error"], "Repository not found")
+        self.assertEqual(steps["n1"]["traceback"], "Traceback ...")
+        self.assertEqual(steps["n1"]["duration_ms"], 1200)
+        self.assertEqual(steps["n2"]["status"], "skipped")
+        self.assertEqual(summary["failure"], {"step": "n1", "error": "Repository not found"})
 
     def test_pending_steps_hidden_for_terminal_runs(self):
         """A rejected run must not keep advertising a pending node under `next`

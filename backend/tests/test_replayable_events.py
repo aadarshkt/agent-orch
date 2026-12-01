@@ -117,7 +117,10 @@ class TestReplayableEvents(unittest.TestCase):
         self.assertEqual([r.id for r in rows], [first["id"], second["id"]])
         self.assertEqual([r.event_type for r in rows], ["start", "agent"])
         self.assertEqual(rows[0].thread_id, self.thread_id)
-        self.assertEqual(rows[0].data, {"event": "start", "data": "start"})
+        self.assertEqual(rows[0].data["event"], "start")
+        self.assertEqual(rows[0].data["data"], "start")
+        # Stamped at publish, so a replay shows when the event happened.
+        self.assertTrue(rows[0].data["ts"].endswith("Z"))
 
     def test_async_publish_persists_too(self):
         event = asyncio.run(self.bus.publish(self.thread_id, {"event": "agent", "data": "x"}))

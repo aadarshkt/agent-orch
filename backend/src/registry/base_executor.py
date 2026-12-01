@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from dataclasses import dataclass, field
 
 
@@ -16,6 +16,9 @@ class ExecutionContext:
     event_bus: Any = None          # src.engine.pubsub.EventBus
     checkpointer: Any = None       # LangGraph checkpointer
     extra: Dict[str, Any] = field(default_factory=dict)  # Future: credential_store, etc.
+    # The node being executed. The dispatcher sets it on a per-node copy so
+    # every event an executor publishes can be attributed to its step.
+    node_id: Optional[str] = None
 
 
 class BaseExecutor(ABC):

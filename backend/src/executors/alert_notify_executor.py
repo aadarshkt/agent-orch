@@ -209,7 +209,7 @@ class AlertNotifyExecutor(BaseExecutor):
 
     async def _emit(self, context: ExecutionContext, data: str) -> None:
         if context.event_bus:
-            await context.event_bus.publish(context.thread_id, {"event": "agent", "data": data})
+            await context.event_bus.publish(context.thread_id, {"event": "agent", "node": context.node_id, "data": data})
 
 
 def _http(method: str, url: str, payload: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Any:

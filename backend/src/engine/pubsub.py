@@ -74,6 +74,9 @@ class EventBus:
                 pass
 
     def _publish(self, thread_id: str, event_data: dict) -> dict:
+        # Stamped once here so a replayed event shows when it happened, not
+        # when a client happened to receive it.
+        event_data = {"ts": datetime.utcnow().isoformat() + "Z", **event_data}
         event_id = self._persist(thread_id, event_data)
         event = {**event_data, "id": event_id} if event_id is not None else dict(event_data)
         self._fan_out(thread_id, event)

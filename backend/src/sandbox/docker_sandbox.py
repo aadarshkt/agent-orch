@@ -126,6 +126,8 @@ class DockerSandbox(BaseSandbox):
             # on the host, so this is a host path.
             args += ["--env-file", self.env_file]
         args += ["-v", f"{self.workspace}:{CONTAINER_WORKSPACE}", "-w", CONTAINER_WORKSPACE]
+        if command:
+            args += ["--entrypoint", ""]
         args.append(self.image)
         args += [str(c) for c in command]
         return args

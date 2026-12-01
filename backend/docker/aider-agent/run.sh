@@ -3,6 +3,11 @@
 # non-interactively, then exit. The commit is left to the git_commit node.
 set -euo pipefail
 
+# If a custom command was passed to the entrypoint, execute it directly
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
+
 PROMPT="$(cat "${AGENT_PROMPT_FILE:-}" 2>/dev/null || true)"
 if [ -z "$PROMPT" ]; then
   PROMPT="${AIDER_MESSAGE:-Create a file NOTES.md describing this repository.}"
