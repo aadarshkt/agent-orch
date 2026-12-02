@@ -54,15 +54,6 @@
   --info-soft: rgba(56, 189, 248, 0.12);
   --info-line: rgba(56, 189, 248, 0.35);
 
-  /* --------------------------------------------------- Execution kinds (domain) */
-  /* Maps the product's executor `runtime_kind` values to a stable color.        */
-  --kind-cli: #34d399;
-  --kind-cloud: #38bdf8;
-  --kind-mcp: #a78bfa;
-  --kind-script: #fbbf24;
-  --kind-git: #fb923c;
-  --kind-none: #94a3b8;
-
   /* ---------------------------------------------------------------- Typography */
   --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, Helvetica, Arial, sans-serif;

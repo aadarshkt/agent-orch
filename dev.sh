@@ -7,8 +7,8 @@
 #   2. Waits for Postgres to be healthy
 #   3. Installs Python dependencies (venv)
 #   4. Applies database migrations (alembic upgrade head)
-#   5. Starts the FastAPI backend (uvicorn) — seeding happens on startup
-#   6. Starts the worker daemon that executes queued workflow runs
+#   5. Starts the FastAPI API (uvicorn)
+#   6. Starts the LLM gateway (uvicorn) and the trial runner
 #   7. Installs Node dependencies and starts the Next.js frontend
 #
 # Usage:
@@ -48,11 +48,12 @@ PG_PASSWORD="postgres"
 PG_DB="postgres"
 BACKEND_PORT="${BACKEND_PORT:-8010}"
 FRONTEND_PORT="${FRONTEND_PORT:-3001}"
+GATEWAY_PORT="${GATEWAY_PORT:-8020}"
 
 stop_existing_services() {
-  log "Stopping processes using ports ${BACKEND_PORT} and ${FRONTEND_PORT}…"
+  log "Stopping processes using ports ${BACKEND_PORT}, ${GATEWAY_PORT} and ${FRONTEND_PORT}…"
 
-  for port in "$BACKEND_PORT" "$FRONTEND_PORT"; do
+  for port in "$BACKEND_PORT" "$GATEWAY_PORT" "$FRONTEND_PORT"; do
     local pids
     pids=$(lsof -ti :"$port" 2>/dev/null || true)
     if [[ -n "$pids" ]]; then
@@ -65,7 +66,8 @@ stop_existing_services() {
 
 # ─── Cleanup on exit ──────────────────────────────────────────────────────────
 BACKEND_PID=""
-WORKER_PID=""
+GATEWAY_PID=""
+RUNNER_PID=""
 FRONTEND_PID=""
 
 stop_pid() {
@@ -79,10 +81,11 @@ cleanup() {
   echo ""
   log "Shutting down services…"
   stop_pid "$BACKEND_PID" "Backend"
-  # SIGTERM lets the worker finish the job in hand; wait so it isn't orphaned.
-  if [[ -n "$WORKER_PID" ]] && kill "$WORKER_PID" 2>/dev/null; then
-    wait "$WORKER_PID" 2>/dev/null || true
-    ok "Worker stopped"
+  stop_pid "$GATEWAY_PID" "Gateway"
+  # SIGTERM lets the runner drain its trials; wait so it isn't orphaned.
+  if [[ -n "$RUNNER_PID" ]] && kill "$RUNNER_PID" 2>/dev/null; then
+    wait "$RUNNER_PID" 2>/dev/null || true
+    ok "Runner stopped"
   fi
   stop_pid "$FRONTEND_PID" "Frontend"
 }
@@ -179,13 +182,12 @@ setup_python() {
 run_migrations() {
   log "Applying database migrations…"
   cd "$BACKEND_DIR"
-  # Also stamps a database created before Alembic, so upgrade doesn't recreate tables.
   PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.db.migrate
   ok "Database schema is at head."
 }
 
 # =============================================================================
-# 4. FastAPI backend  (seeding happens inside the app lifespan)
+# 4. FastAPI backend
 # =============================================================================
 start_backend() {
   log "Starting FastAPI backend on http://localhost:${BACKEND_PORT} …"
@@ -213,14 +215,25 @@ start_backend() {
 }
 
 # =============================================================================
-# 5. Worker daemon  (executes the runs the API queues)
+# 5. LLM gateway and trial runner
 # =============================================================================
-start_worker() {
-  log "Starting worker daemon…"
+start_gateway() {
+  log "Starting LLM gateway on http://localhost:${GATEWAY_PORT} …"
   cd "$BACKEND_DIR"
-  PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.worker &
-  WORKER_PID=$!
-  ok "Worker started (PID $WORKER_PID)."
+  PYTHONPATH="$BACKEND_DIR" ./venv/bin/uvicorn src.gateway.app:app \
+    --host 0.0.0.0 --port "$GATEWAY_PORT" --reload --reload-dir "$BACKEND_DIR/src" &
+  GATEWAY_PID=$!
+  ok "Gateway started (PID $GATEWAY_PID)."
+}
+
+start_runner() {
+  log "Starting trial runner…"
+  cd "$BACKEND_DIR"
+  # Until the runner is built it prints which milestone builds it and exits.
+  GATEWAY_URL="http://host.docker.internal:${GATEWAY_PORT}" \
+    PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.runner &
+  RUNNER_PID=$!
+  ok "Runner started (PID $RUNNER_PID)."
 }
 
 # =============================================================================
@@ -289,7 +302,8 @@ main() {
   setup_python
   run_migrations
   start_backend
-  start_worker
+  start_gateway
+  start_runner
   setup_node
   start_frontend
 
@@ -297,6 +311,7 @@ main() {
   echo -e "${GREEN}${BOLD}All services are up!${NC}"
   echo -e "  ${CYAN}API${NC}       http://localhost:${BACKEND_PORT}"
   echo -e "  ${CYAN}API Docs${NC}  http://localhost:${BACKEND_PORT}/docs"
+  echo -e "  ${CYAN}Gateway${NC}   http://localhost:${GATEWAY_PORT}"
   echo -e "  ${CYAN}Frontend${NC}  http://localhost:${FRONTEND_PORT}"
   echo ""
   echo -e "Press ${BOLD}Ctrl+C${NC} to stop everything."

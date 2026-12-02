@@ -1,38 +1,25 @@
 #!/usr/bin/env bash
-# Fake CLI agent. Reads the AGENT_* contract the executor injects and writes
-# ai_review/report.md so the workflow can collect it as an artifact.
+# Fake harness for exercising the platform end to end without a model. It
+# follows the harness contract (src/runner/contract.py): reads the task, writes
+# out/answer.txt. TEST_AGENT_EXIT makes it fail with that code;
+# TEST_AGENT_SLEEP makes it hang (for timeout tests).
 set -euo pipefail
 
 echo "[test-agent] workspace = $AGENT_WORKSPACE"
-echo "[test-agent] repos     = $AGENT_REPOS_DIR"
-echo "[test-agent] skills    = $AGENT_SKILLS_DIR"
-echo "[test-agent] context   = $AGENT_CONTEXT_DIR"
-
+echo "[test-agent] model     = ${AGENT_MODEL:-<none>}"
 if [ -f "$AGENT_PROMPT_FILE" ]; then
   echo "[test-agent] prompt:"
   cat "$AGENT_PROMPT_FILE"
 fi
-
-echo "[test-agent] repos present:"
-ls -la "$AGENT_REPOS_DIR" 2>/dev/null || echo "  (none)"
-
-echo "[test-agent] upstream context:"
-if [ -d "$AGENT_CONTEXT_DIR/upstream" ]; then
-  find "$AGENT_CONTEXT_DIR/upstream" -type f | sed 's/^/  /'
-else
-  echo "  (none)"
+if [ -d "$AGENT_REPO_DIR" ]; then
+  echo "[test-agent] repo:"
+  ls "$AGENT_REPO_DIR" | head -n 20 | sed 's/^/  /'
 fi
 
-if [ -n "${TEST_AGENT_MESSAGE:-}" ]; then
-  echo "[test-agent] message = $TEST_AGENT_MESSAGE"
-fi
+[ -n "${TEST_AGENT_SLEEP:-}" ] && sleep "$TEST_AGENT_SLEEP"
 
-mkdir -p "$AGENT_WORKSPACE/ai_review"
-{
-  echo "# CLI Agent Test Report"
-  echo
-  echo "Message: ${TEST_AGENT_MESSAGE:-<none>}"
-  echo "Workspace: $AGENT_WORKSPACE"
-} > "$AGENT_WORKSPACE/ai_review/report.md"
+mkdir -p "$AGENT_OUT_DIR"
+echo "hello from ${AGENT_MODEL:-test-agent}" > "$AGENT_OUT_DIR/answer.txt"
+echo "[test-agent] wrote $AGENT_OUT_DIR/answer.txt"
 
-echo "[test-agent] wrote $AGENT_WORKSPACE/ai_review/report.md"
+exit "${TEST_AGENT_EXIT:-0}"

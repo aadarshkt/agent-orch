@@ -22,7 +22,7 @@ Full details: [`infra/README.md`](infra/README.md).
 
 3. **Secrets** — `infra/apply.sh` picks these up automatically, no need to export:
    - `backend/keys/openrouter-key.txt` (required)
-   - `backend/keys/github-token.txt` (optional, for the git_commit executor)
+   - `backend/keys/github-token.txt` (optional, for cloning private task repos)
    - `backend/keys/ghcr-token.txt` (optional, only if the packages are private)
 
 ## Start

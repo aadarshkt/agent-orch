@@ -1,0 +1,35 @@
+# Smallest end-to-end experiment: a fake harness, no model, no network.
+# It exercises every piece of the platform (expansion, leases, sandbox,
+# graders, artifacts) without spending a cent.
+#
+#   PYTHONPATH=. python -m src.cli validate examples/hello/experiment.yaml
+version: 1
+name: hello
+description: Smoke test for the platform itself.
+
+runtimes:
+  - name: test-agent
+    image: ghcr.io/aadarshkt/agent-orch-test-cli:latest
+    command: ["/agent/run.sh"]
+
+tasks:
+  source: dir
+  path: ./tasks
+
+agents:
+  - name: fake
+    runtime: test-agent
+    models: [fake-small, fake-large]
+
+seeds: 2
+
+limits:
+  timeout: 2m
+  max_concurrency: 10
+
+sandbox:
+  network: none
+
+graders:
+  - type: command
+    name: wrote_answer

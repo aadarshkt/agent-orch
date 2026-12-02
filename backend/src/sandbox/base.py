@@ -129,5 +129,15 @@ class BaseSandboxProvider(ABC):
         resource_limits: Optional[Dict] = None,
         name_hint: str = "",
         platform: Optional[str] = None,
+        network: Optional[str] = None,
+        oci_runtime: Optional[str] = None,
+        labels: Optional[Dict[str, str]] = None,
     ) -> BaseSandbox:
-        """Prepare a sandbox around `workspace`, a host directory it fully owns."""
+        """Prepare a sandbox around `workspace`, a host directory it fully owns.
+
+        `env_file` must live outside `workspace`: the sandboxed process can
+        read everything inside it. `network` names the network the sandbox
+        joins (None = no network at all). `oci_runtime` selects the container
+        runtime, e.g. "runsc" for gVisor. `labels` tag the sandbox so a
+        restarted runner can find and remove the ones it left behind.
+        """

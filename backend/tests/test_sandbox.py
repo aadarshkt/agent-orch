@@ -5,25 +5,20 @@ No Docker needed: a stand-in `docker` script records its arguments and plays
 the container, writing into the mounted workspace the way an agent would.
 """
 import asyncio
-import json
 import os
 import shutil
 import stat
 import tempfile
 import textwrap
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
-from src.executors.cli_agent_executor import CliAgentExecutor
-from src.registry.base_executor import ExecutionContext
-from src.sandbox.base import SandboxError, collect_files, resolve_inside
+from src.sandbox.base import SandboxError, resolve_inside
 from src.sandbox.docker_sandbox import (
     DEFAULT_PIDS_LIMIT,
     DockerSandboxProvider,
     check_mount_source,
 )
-from src.storage.artifact_store import LocalArtifactStore
 
 # Behaves like `docker`: logs each invocation, and for `run` acts as the
 # container. The FAKE_* variables pick what the "container" does.
@@ -112,7 +107,8 @@ class TestRunArgs(SandboxTestCase):
         self.assertEqual(args[args.index("-w") + 1], "/workspace")
 
     def test_env_file_not_dash_e(self):
-        env_file = os.path.join(self.workspace, ".agent", "env")
+        # Beside the workspace, never in it: the sandbox can read the workspace.
+        env_file = os.path.join(os.path.dirname(self.workspace), "secrets", "env")
         _, args = self._args(env_file=env_file)
         self.assertEqual(args[args.index("--env-file") + 1], env_file)
         self.assertNotIn("-e", args)
@@ -280,79 +276,3 @@ class TestWorkspaceIsolation(SandboxTestCase):
         with self.assertRaises(SandboxError):
             resolve_inside(self.workspace, "..")
 
-
-class TestCliAgentRunsInSandbox(SandboxTestCase):
-    """The executor's container goes through the hardened provider end to end."""
-
-    def setUp(self):
-        super().setUp()
-        runtime = SimpleNamespace(
-            name="fake", image="img:1", command=["/agent/run.sh"], env={},
-            required_env=[], resource_limits={"memory": "1g"}, timeout=30,
-        )
-        self.store = LocalArtifactStore(os.path.join(self.tmp, "store"))
-        for target, value in [
-            ("src.executors.cli_agent_executor.resolve_runtime", lambda name: runtime),
-            ("src.executors.cli_agent_executor.get_registry_creds",
-             lambda: {"username": None, "password": None, "registry": None}),
-            ("src.executors.cli_agent_executor.get_artifact_store", lambda: self.store),
-        ]:
-            p = mock.patch(target, value)
-            p.start()
-            self.addCleanup(p.stop)
-        root = mock.patch.dict(os.environ, {"WORKSPACE_ROOT": os.path.join(self.tmp, "root")})
-        root.start()
-        self.addCleanup(root.stop)
-
-        self.executor = CliAgentExecutor()
-        self.executor.sandbox_provider = self.provider
-
-    def _execute(self):
-        return asyncio.run(self.executor.execute(
-            {"id": "coder", "agent_name": "Coder",
-             "params": {"runtime": "fake", "artifacts": ["out/*.md"]}},
-            {"messages": [], "artifacts": {}},
-            ExecutionContext(thread_id="thread-1", event_bus=None),
-        ))
-
-    def test_run_is_hardened_and_collects_artifacts(self):
-        with mock.patch.dict(os.environ, {"FAKE_WRITE": "1"}):
-            result = self._execute()
-
-        run = next(c for c in self.calls() if c[0] == "run")
-        self.assertIn("--cap-drop=ALL", run)
-        self.assertIn("--security-opt=no-new-privileges", run)
-        self.assertIn("--pids-limit=256", run)
-        self.assertEqual(run[run.index("--memory") + 1], "1g")
-        self.assertEqual(run[-2:], ["img:1", "/agent/run.sh"])
-
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["artifacts"]["coder_exit_code"], 0)
-        self.assertEqual(result["artifacts"]["coder_outputs"], {"ok": True})
-        [report] = result["artifacts"]["coder_artifacts"]
-        self.assertTrue(report.endswith(os.path.join("out", "report.md")))
-        self.assertEqual(self.store.download("thread-1", "coder", "report.md"), b"# report\n")
-
-    def test_planted_links_are_not_followed(self):
-        secret = os.path.join(self.tmp, "secret.json")
-        with open(secret, "w") as f:
-            json.dump({"stolen": True}, f)
-
-        with mock.patch.dict(os.environ, {"FAKE_PLANT_LINKS": secret}):
-            result = self._execute()
-
-        self.assertEqual(result["artifacts"]["coder_artifacts"], [])
-        self.assertEqual(result["artifacts"]["coder_outputs"], {})
-        # Only the node's own artifacts matter here; its run record (prompt,
-        # log) lives under coder--run and is written by the backend, not the agent.
-        self.assertEqual(self.store.list_artifacts("thread-1", "coder"), [])
-
-    def test_failed_container_fails_the_node(self):
-        with mock.patch.dict(os.environ, {"FAKE_EXIT": "2"}):
-            result = self._execute()
-        self.assertEqual(result["status"], "failed")
-        self.assertIn("code 2", result["error"])
-
-
-if __name__ == "__main__":
-    unittest.main()

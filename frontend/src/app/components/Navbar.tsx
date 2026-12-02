@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 const navItems = [
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/agents', label: 'Agents' },
-  { href: '/workflows/new', label: 'New Workflow' },
+  { href: '/experiments', label: 'Experiments' },
+  { href: '/fleet', label: 'Fleet' },
+  { href: '/settings', label: 'Settings' },
 ];
 
 export default function Navbar() {
@@ -15,13 +15,15 @@ export default function Navbar() {
   return (
     <nav className="navbar">
       <div className="navbar-left">
-        <Link href="/" className="navbar-brand" aria-label="Agent Orchestrator — home">
-          <span className="navbar-title">Agent Orchestrator</span>
+        <Link href="/experiments" className="navbar-brand" aria-label="agent-orch, experiments">
+          <span className="navbar-title">agent-orch</span>
         </Link>
       </div>
       <div className="navbar-links">
         {navItems.map((item) => {
-          const isActive = pathname.startsWith(item.href);
+          const isActive =
+            pathname.startsWith(item.href) ||
+            (item.href === '/experiments' && pathname.startsWith('/trials'));
           return (
             <Link
               key={item.href}

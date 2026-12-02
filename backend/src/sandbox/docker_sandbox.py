@@ -98,6 +98,9 @@ class DockerSandbox(BaseSandbox):
         pids_limit: int,
         docker_bin: str = "docker",
         platform: Optional[str] = None,
+        network: Optional[str] = None,
+        oci_runtime: Optional[str] = None,
+        labels: Optional[Dict[str, str]] = None,
     ):
         super().__init__(workspace)
         self.image = image
@@ -108,6 +111,12 @@ class DockerSandbox(BaseSandbox):
         self.pids_limit = pids_limit
         self.docker_bin = docker_bin
         self.platform = platform
+        # TODO(you): BUILD_GUIDE milestone 3. Accepted but not yet applied in
+        # run_args(): today every sandbox gets Docker's default bridge network
+        # (full internet) and runc.
+        self.network = network
+        self.oci_runtime = oci_runtime
+        self.labels = dict(labels or {})
 
     def run_args(self, command: List[str]) -> List[str]:
         """The full `docker run` invocation for `command`."""
@@ -192,6 +201,9 @@ class DockerSandboxProvider(BaseSandboxProvider):
         resource_limits: Optional[Dict] = None,
         name_hint: str = "",
         platform: Optional[str] = None,
+        network: Optional[str] = None,
+        oci_runtime: Optional[str] = None,
+        labels: Optional[Dict] = None,
     ) -> DockerSandbox:
         """Prepare a sandbox around an empty `workspace`.
 
@@ -218,6 +230,9 @@ class DockerSandboxProvider(BaseSandboxProvider):
             pids_limit=int(limits.get("pids") or DEFAULT_PIDS_LIMIT),
             docker_bin=self.docker_bin,
             platform=platform or default_platform(),
+            network=network,
+            oci_runtime=oci_runtime,
+            labels=labels,
         )
 
 

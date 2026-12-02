@@ -1,0 +1,6 @@
+# The check looks for text the fake agent never writes, so every trial of
+# this task must grade as failed. Good for testing the failure path and the
+# results matrix.
+check: ["sh", "-c", "grep -q goodbye /workspace/out/answer.txt"]
+metadata:
+  expect: fail

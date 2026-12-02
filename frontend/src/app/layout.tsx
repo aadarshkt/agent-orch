@@ -15,9 +15,9 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'Agent Orchestrator',
+  title: 'agent-orch',
   description:
-    'Declare an agentic workflow in one self-contained YAML file, run it locally across heterogeneous executors, stream it live, and approve by hand.',
+    'Run, observe and evaluate black-box AI agents in sandboxes, at scale.',
 }
 
 export default function RootLayout({

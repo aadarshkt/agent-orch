@@ -1,0 +1,3 @@
+check: ["sh", "-c", "grep -q hello /workspace/out/answer.txt"]
+metadata:
+  expect: pass

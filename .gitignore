@@ -20,7 +20,6 @@ __pycache__/
 .env.local
 .env.*.local
 
-ecochargeapp-feature-vw-poc
 backend/keys
 
 # OpenTofu (infra/) — state and local variable files stay local.

@@ -1,57 +1,12 @@
 import os
-from pathlib import Path
-from fastapi import FastAPI
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
-from src.db.session import init_db
-from src.engine.checkpointer import init_checkpointer, close_checkpointer
-from src.api.routes import workflows, mcp, events, node_types, agents, runtimes, triggers, artifacts
-from src.registry.seed_node_types import seed_node_types
-from src.registry.seed_workflows import seed_default_workflows
-from src.config.parser import load_runtimes
-from src.registry.runtime_registry import register_runtimes
+from fastapi.responses import JSONResponse
 
-# Ensure executors are registered on import
-import src.executors  # noqa: F401
+from src.api.routes import experiments, fleet, trials
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Startup: initialize database tables, seed data, and checkpointer
-    try:
-        init_db()
-        print("Database tables initialized.")
-    except Exception as e:
-        print(f"Database initialization failed: {e}")
-    
-    # Seed built-in node types (idempotent)
-    try:
-        seed_node_types()
-    except Exception as e:
-        print(f"Node type seeding failed: {e}")
-
-    # Load runtime presets from YAML
-    try:
-        config_dir = Path(__file__).resolve().parent.parent.parent / "config"
-        runtimes_path = os.getenv("RUNTIMES_CONFIG", str(config_dir / "runtimes.yaml"))
-        register_runtimes(load_runtimes(runtimes_path))
-        print(f"Loaded runtimes from {runtimes_path}")
-    except Exception as e:
-        print(f"Runtime loading failed: {e}")
-
-    # Seed default workflows from config (idempotent)
-    try:
-        seed_default_workflows()
-    except Exception as e:
-        print(f"Workflow seeding failed: {e}")
-
-    init_checkpointer(app)
-    
-    yield
-    
-    # Shutdown: clean up connection pools
-    close_checkpointer(app)
-
-app = FastAPI(title="Agent Orchestrator API", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="agent-orch API", version="0.3.0")
 
 # CORS: comma-separated origins via CORS_ORIGINS. Unset falls back to local dev
 # origins; "*" is only valid when credentials are not allowed.
@@ -81,11 +36,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(node_types.router, prefix="/node-types", tags=["Node Types"])
-app.include_router(agents.router, prefix="/agents", tags=["Agents"])
-app.include_router(workflows.router, prefix="/workflows", tags=["Workflows"])
-app.include_router(artifacts.router, prefix="/workflows", tags=["Artifacts"])
-app.include_router(runtimes.router, prefix="/runtimes", tags=["Runtimes"])
-app.include_router(mcp.router, prefix="/mcp-registry", tags=["MCP Registry"])
-app.include_router(events.router, prefix="/events", tags=["Events"])
-app.include_router(triggers.router, prefix="/triggers", tags=["Triggers"])
+
+@app.exception_handler(NotImplementedError)
+async def not_built(_request: Request, exc: NotImplementedError):
+    # Scaffolded routes answer 501 with the milestone that builds them.
+    return JSONResponse(status_code=501, content={"detail": str(exc) or "not implemented"})
+
+
+@app.get("/health", tags=["Health"])
+def health():
+    return {"ok": True}
+
+
+app.include_router(experiments.router, prefix="/experiments", tags=["Experiments"])
+app.include_router(trials.router, prefix="/trials", tags=["Trials"])
+app.include_router(fleet.router, prefix="/fleet", tags=["Fleet"])

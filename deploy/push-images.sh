@@ -38,8 +38,8 @@ if [[ ${#targets[@]} -eq 0 ]]; then
 fi
 
 for target in "${targets[@]}"; do
-  # The GHCR repository names must match the `image:` values in
-  # backend/config/runtimes.yaml, hence the explicit mapping.
+  # The GHCR repository names must match the runtime `image:` values used in
+  # experiment files (see backend/examples/), hence the explicit mapping.
   case "$target" in
     backend)
       build_and_push "${REGISTRY}/${OWNER}/agent-orch-backend:${TAG}" \

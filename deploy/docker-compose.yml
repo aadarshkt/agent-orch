@@ -36,13 +36,14 @@ services:
     env_file:
       - /mnt/data/agent-orch/backend.env
     volumes:
-      # docker-out-of-docker: the cli_agent executor shells out to `docker run`
-      # to start ephemeral agent containers on this host.
+      # docker-out-of-docker, for the runner's trial sandboxes. TODO: move to a
+      # dedicated runner service (BUILD_GUIDE, "Deploy split"); the API itself
+      # no longer starts containers.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Same path on both sides on purpose — the executor passes
+      # Same path on both sides on purpose — the runner passes
       # `-v <node_dir>:/workspace` and the host daemon resolves <node_dir>.
       - /mnt/data/agent-orch/workspaces:/mnt/data/agent-orch/workspaces
-      # Persist the `docker login` credentials the CLI executor writes.
+      # Persist `docker login` credentials for pulling private harness images.
       - /mnt/data/agent-orch/.docker:/root/.docker
     networks:
       - agent-orch

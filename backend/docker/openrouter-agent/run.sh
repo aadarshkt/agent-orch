@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Minimal OpenRouter CLI agent. Reads the node prompt (and a short summary of
-# any mounted repos), calls OpenRouter chat completions, and writes the reply
-# to OPENROUTER_OUTPUT so the workflow can collect it as an artifact.
+# Minimal OpenRouter harness. Reads the task prompt (and a listing of the task
+# repo), calls chat completions through OPENROUTER_BASE_URL (the platform's
+# gateway), and writes the reply under out/ so it is kept as an artifact.
 #
 #   OPENROUTER_OUTPUT      output path relative to the workspace
-#                          (default: ai_review/report.md)
+#                          (default: out/report.md)
 #   OPENROUTER_MAX_TOKENS  completion budget (default: 2048)
 #   OPENROUTER_MODEL       one model id, or a comma-separated fallback list
 #                          (tried in order; moves on after rate limits/errors)
@@ -13,8 +13,8 @@
 # a "write the code" stage produces a source file rather than a fenced block.
 set -euo pipefail
 
-MODEL="${OPENROUTER_MODEL:-nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-lightning:free,baidu/ernie-5.5-flash-preview:free}"
-OUTPUT="${OPENROUTER_OUTPUT:-ai_review/report.md}"
+MODEL="${AGENT_MODEL:-${OPENROUTER_MODEL:-nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-lightning:free,baidu/ernie-5.5-flash-preview:free}}"
+OUTPUT="${OPENROUTER_OUTPUT:-out/report.md}"
 MAX_TOKENS="${OPENROUTER_MAX_TOKENS:-2048}"
 
 PROMPT=""
@@ -25,21 +25,10 @@ if [ -z "$PROMPT" ]; then
   PROMPT="${OPENROUTER_PROMPT:-Summarize what this workspace contains, in markdown.}"
 fi
 
-# Give the model a little context about mounted repos, if any.
+# Give the model a little context about the task repo, if any.
 CONTEXT=""
-if [ -d "${AGENT_REPOS_DIR:-}" ]; then
-  CONTEXT="$(cd "$AGENT_REPOS_DIR" && for d in */; do
-    [ -d "$d" ] && printf -- '- %s: %s\n' "$d" "$(ls "$d" 2>/dev/null | head -n 20 | tr '\n' ' ')"
-  done)"
-fi
-
-# Include any upstream artifacts handed off by previous nodes.
-UPSTREAM=""
-if [ -d "${AGENT_CONTEXT_DIR:-}/upstream" ]; then
-  UPSTREAM="$(find "$AGENT_CONTEXT_DIR/upstream" -type f -size -100k 2>/dev/null | head -n 20 | while IFS= read -r f; do
-    printf '\n--- %s ---\n' "$f"
-    head -c 4000 "$f"
-  done)"
+if [ -d "${AGENT_REPO_DIR:-}" ]; then
+  CONTEXT="$(ls "$AGENT_REPO_DIR" 2>/dev/null | head -n 40 | tr '\n' ' ')"
 fi
 
 export OPENROUTER_MODEL="$MODEL"
@@ -47,7 +36,6 @@ export OPENROUTER_OUTPUT="$OUTPUT"
 export OPENROUTER_MAX_TOKENS="$MAX_TOKENS"
 export AGENT_PROMPT="$PROMPT"
 export AGENT_CONTEXT_SUMMARY="$CONTEXT"
-export AGENT_UPSTREAM="$UPSTREAM"
 
 python3 - <<'PY'
 import json
@@ -65,11 +53,8 @@ models = [m.strip() for m in os.environ["OPENROUTER_MODEL"].split(",") if m.stri
 model = models[0]
 content = os.environ["AGENT_PROMPT"]
 context = os.environ.get("AGENT_CONTEXT_SUMMARY", "")
-upstream = os.environ.get("AGENT_UPSTREAM", "")
 if context.strip():
     content = f"{content}\n\nWorkspace context:\n{context}"
-if upstream.strip():
-    content = f"{content}\n\nUpstream artifacts from previous nodes:\n{upstream}"
 
 max_tokens = int(os.environ.get("OPENROUTER_MAX_TOKENS", "2048"))
 
@@ -91,7 +76,7 @@ def call(model_id):
         "max_tokens": max_tokens,
     }).encode()
     req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
+        os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/") + "/chat/completions",
         data=body,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         method="POST",
@@ -157,7 +142,7 @@ if not text:
 
 usage = data.get("usage") or {}
 model = data.get("model") or model  # the model that actually answered
-output = os.environ.get("OPENROUTER_OUTPUT", "ai_review/report.md")
+output = os.environ.get("OPENROUTER_OUTPUT", "out/report.md")
 out_path = os.path.join(os.environ.get("AGENT_WORKSPACE", "/workspace"), output)
 is_markdown = output.endswith((".md", ".markdown"))
 

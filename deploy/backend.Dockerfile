@@ -1,11 +1,11 @@
-# Backend image for agent-orch (FastAPI + LangGraph).
+# Backend image for agent-orch: the API, the gateway and the runner share it.
 #
 # Build from the repository root:
 #   docker build -f deploy/backend.Dockerfile -t agent-orch-backend:latest .
 #
-# The image ships the Docker *CLI* only (no daemon). At runtime the host's
-# docker socket is mounted in, because the cli_agent executor shells out to
-# `docker run` to start ephemeral agent containers.
+# The image ships the Docker *CLI* only (no daemon). The runner needs the
+# host's docker socket to start trial sandboxes; the API and gateway don't, and
+# should not get it (BUILD_GUIDE, "Deploy split").
 
 FROM python:3.12-slim AS builder
 
@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 FROM python:3.12-slim
 
-# git: used by git_fetcher / git_commit executors (they run on this host side)
+# git: used by git_fetcher to check out task repos
 # libpq5: runtime dependency of psycopg
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates libpq5 \
@@ -34,11 +34,10 @@ ENV PATH="/opt/venv/bin:$PATH"
 WORKDIR /app/backend
 COPY backend/ /app/backend/
 
-ENV PYTHONPATH=/app/backend \
-    RUNTIMES_CONFIG=/app/backend/config/runtimes.yaml
+ENV PYTHONPATH=/app/backend
 
 EXPOSE 8010
 
-# Single worker on purpose: the SSE event bus is in-process (src/engine/pubsub.py),
-# so multiple workers would not see each other's events.
+# Default command runs the API; the gateway and runner override it
+# (uvicorn src.gateway.app:app --port 8020, python -m src.runner).
 CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1"]
