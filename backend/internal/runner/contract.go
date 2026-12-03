@@ -30,7 +30,7 @@ package runner
 // Exit code 0 means the agent believes it finished; graders decide whether
 // it actually succeeded.
 
-import "github.com/aadarshkt/agent-orch/backend/internal/todo"
+import "strings"
 
 const (
 	Workspace  = "/workspace"
@@ -73,5 +73,26 @@ var Providers = map[string]ProviderEnv{
 //
 // BUILD_GUIDE step 3.
 func HarnessEnv(gatewayURL, gatewayKey, model, paramsJSON string, runtimeEnv map[string]string) map[string]string {
-	panic(todo.Step(3))
+	env := make(map[string]string, len(runtimeEnv)+len(PathEnv)+10)
+	for k, v := range runtimeEnv {
+		env[k] = v
+	}
+	for k, v := range PathEnv {
+		env[k] = v
+	}
+	env["AGENT_MODEL"] = model
+	if paramsJSON == "" {
+		paramsJSON = "{}"
+	}
+	env["AGENT_PARAMS_JSON"] = paramsJSON
+	base := strings.TrimRight(gatewayURL, "/")
+	for _, p := range Providers {
+		for _, name := range p.BaseURLVars {
+			env[name] = base + p.GatewayPath
+		}
+		for _, name := range p.KeyVars {
+			env[name] = gatewayKey
+		}
+	}
+	return env
 }

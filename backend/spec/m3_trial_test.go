@@ -135,14 +135,12 @@ func hasPair(args []string, flag, value string) bool {
 }
 
 func TestNoNetworkByDefault(t *testing.T) {
-	spectest.Pending(t, "step 3: apply network, runtime and labels in DockerSandbox.RunArgs")
 	if args := policyArgs(t, sandbox.CreateOptions{}); !hasPair(args, "--network", "none") {
 		t.Fatalf("args = %v", args)
 	}
 }
 
 func TestNamedNetwork(t *testing.T) {
-	spectest.Pending(t, "step 3: apply network, runtime and labels in DockerSandbox.RunArgs")
 	args := policyArgs(t, sandbox.CreateOptions{Network: "trial-egress"})
 	if !hasPair(args, "--network", "trial-egress") || hasPair(args, "--network", "none") {
 		t.Fatalf("args = %v", args)
@@ -150,7 +148,6 @@ func TestNamedNetwork(t *testing.T) {
 }
 
 func TestOCIRuntimeAndLabels(t *testing.T) {
-	spectest.Pending(t, "step 3: apply network, runtime and labels in DockerSandbox.RunArgs")
 	args := policyArgs(t, sandbox.CreateOptions{OCIRuntime: "runsc", Labels: map[string]string{"agent-orch.runner": "r1"}})
 	if !hasPair(args, "--runtime", "runsc") || !hasPair(args, "--label", "agent-orch.runner=r1") {
 		t.Fatalf("args = %v", args)
@@ -158,7 +155,6 @@ func TestOCIRuntimeAndLabels(t *testing.T) {
 }
 
 func TestEnvFileInsideWorkspaceIsRefused(t *testing.T) {
-	spectest.Pending(t, "step 3: refuse an env file inside the workspace in DockerProvider.Create")
 	ws := filepath.Join(t.TempDir(), "ws")
 	_, err := sandbox.NewDockerProvider().Create(sandbox.CreateOptions{
 		Workspace: ws, Image: "img:1", EnvFile: filepath.Join(ws, ".env"),

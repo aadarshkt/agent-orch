@@ -38,6 +38,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -124,9 +125,7 @@ type DockerSandbox struct {
 	PidsLimit int
 	DockerBin string
 	Platform  string
-	// TODO(you): BUILD_GUIDE step 3. Accepted but not yet applied in
-	// RunArgs: today every sandbox gets Docker's default bridge network (full
-	// internet) and runc.
+	// Network is the Docker network to join; "" means none at all.
 	Network    string
 	OCIRuntime string
 	Labels     map[string]string
@@ -151,6 +150,24 @@ func (s *DockerSandbox) RunArgs(command []string) ([]string, error) {
 		// process table and `docker inspect`). The docker client reads it on
 		// the host, so this is a host path.
 		args = append(args, "--env-file", s.EnvFile)
+	}
+	network := s.Network
+	if network == "" {
+		// Docker's default is the bridge network, with full internet
+		// access; a sandbox gets a network only when asked.
+		network = "none"
+	}
+	args = append(args, "--network", network)
+	if s.OCIRuntime != "" {
+		args = append(args, "--runtime", s.OCIRuntime)
+	}
+	labelKeys := make([]string, 0, len(s.Labels))
+	for k := range s.Labels {
+		labelKeys = append(labelKeys, k)
+	}
+	sort.Strings(labelKeys)
+	for _, k := range labelKeys {
+		args = append(args, "--label", k+"="+s.Labels[k])
 	}
 	args = append(args, "-v", s.Root+":"+ContainerWorkspace, "-w", ContainerWorkspace)
 	if len(command) > 0 {
@@ -267,6 +284,13 @@ func (p *DockerProvider) Create(opts CreateOptions) (Sandbox, error) {
 	if err := CheckMountSource(opts.Workspace); err != nil {
 		return nil, err
 	}
+	// The env file holds the trial's gateway key and any runtime secrets.
+	// The agent can read (and upload) everything in its workspace, so the
+	// file must live outside it. Checked before the wipe, and again on the
+	// resolved paths after it.
+	if err := checkEnvFileOutside(opts.Workspace, opts.EnvFile); err != nil {
+		return nil, err
+	}
 	if info, err := os.Lstat(opts.Workspace); err == nil {
 		if info.IsDir() {
 			err = os.RemoveAll(opts.Workspace)
@@ -280,6 +304,9 @@ func (p *DockerProvider) Create(opts CreateOptions) (Sandbox, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(opts.Workspace, 0o755); err != nil {
+		return nil, err
+	}
+	if err := checkEnvFileOutside(opts.Workspace, opts.EnvFile); err != nil {
 		return nil, err
 	}
 
@@ -315,6 +342,33 @@ func (p *DockerProvider) Create(opts CreateOptions) (Sandbox, error) {
 		OCIRuntime: opts.OCIRuntime,
 		Labels:     labels,
 	}, nil
+}
+
+// checkEnvFileOutside refuses an env file inside the workspace, comparing
+// both the lexical paths and, where they exist, the resolved ones (a link
+// in either path must not hide that one is inside the other).
+func checkEnvFileOutside(workspace, envFile string) error {
+	if envFile == "" {
+		return nil
+	}
+	ws, err := filepath.Abs(workspace)
+	if err != nil {
+		return err
+	}
+	env, err := filepath.Abs(envFile)
+	if err != nil {
+		return err
+	}
+	inside := fsutil.IsInside(filepath.Clean(ws), filepath.Clean(env))
+	if realWS, err := fsutil.Realpath(ws); err == nil {
+		if realDir, err := fsutil.Realpath(filepath.Dir(env)); err == nil {
+			inside = inside || fsutil.IsInside(realWS, filepath.Join(realDir, filepath.Base(env)))
+		}
+	}
+	if inside {
+		return errorf("refusing env file %s: it is inside the workspace %s, where the agent can read it", envFile, workspace)
+	}
+	return nil
 }
 
 // containerName keeps the hint readable in `docker ps`; Docker names allow
