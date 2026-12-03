@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
+	"github.com/aadarshkt/agent-orch/backend/internal/experiments"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
@@ -106,7 +107,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSON(w, http.StatusForbidden, detail("your role does not allow this"))
 	case errors.Is(err, tenancy.ErrQuotaExceeded):
 		writeJSON(w, http.StatusTooManyRequests, detail(err.Error()))
-	case errors.As(err, &cfgErr):
+	case errors.As(err, &cfgErr), errors.Is(err, experiments.ErrInvalid):
 		writeJSON(w, http.StatusUnprocessableEntity, detail(err.Error()))
 	case errors.As(err, &httpErr):
 		writeJSON(w, httpErr.Status, detail(httpErr.Detail))

@@ -18,21 +18,28 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
+	"text/tabwriter"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 
+	"github.com/aadarshkt/agent-orch/backend/internal/api"
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
@@ -149,7 +156,7 @@ func runCmd() *cobra.Command {
 			"experiment finishes.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return todo.Step(2)
+			return runExperiment(cmd, args[0], follow)
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "print status counts until the experiment finishes")
@@ -162,9 +169,107 @@ func statusCmd() *cobra.Command {
 		Short: "Print an experiment's status counts (and pass rates, from step 6)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return todo.Step(2)
+			exp, err := getExperiment(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			printExperiment(cmd.OutOrStdout(), exp)
+			return nil
 		},
 	}
+}
+
+// runExperiment validates locally, submits, and with follow polls until
+// every trial has finished.
+func runExperiment(cmd *cobra.Command, path string, follow bool) error {
+	spec, tasks, err := load(path)
+	if err != nil {
+		return err
+	}
+	// The spec goes as its normalized JSON; the API validates it again
+	// with the same loader, so a hand-made request gets the same checks.
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		return err
+	}
+	var specMap map[string]any
+	if err := json.Unmarshal(specJSON, &specMap); err != nil {
+		return err
+	}
+	taskMaps := make([]map[string]any, len(tasks))
+	for i, task := range tasks {
+		raw, err := json.Marshal(task)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &taskMaps[i]); err != nil {
+			return err
+		}
+	}
+
+	ctx := cmd.Context()
+	out := cmd.OutOrStdout()
+	var created api.ExperimentOut
+	err = callAPI(ctx, http.MethodPost, "/experiments", api.SubmitExperimentRequest{Spec: specMap, Tasks: taskMaps}, &created)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "submitted %s: %s\n", created.Name, created.ID)
+	fmt.Fprintf(out, "  %s\n", formatCounts(created.Counts))
+	if !follow {
+		fmt.Fprintf(out, "follow it with: orch status %s\n", created.ID)
+		return nil
+	}
+
+	last := ""
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		exp, err := getExperiment(ctx, created.ID.String())
+		if err != nil {
+			return err
+		}
+		if line := formatCounts(exp.Counts); line != last {
+			fmt.Fprintf(out, "%s  %s\n", time.Now().Format("15:04:05"), line)
+			last = line
+		}
+		if active(exp.Counts) == 0 {
+			fmt.Fprintln(out)
+			printExperiment(out, exp)
+			return nil
+		}
+	}
+}
+
+func getExperiment(ctx context.Context, id string) (api.ExperimentDetail, error) {
+	var exp api.ExperimentDetail
+	err := callAPI(ctx, http.MethodGet, "/experiments/"+url.PathEscape(id), nil, &exp)
+	return exp, err
+}
+
+// printExperiment prints an experiment's status, counts, and its results
+// matrix as pass rates.
+func printExperiment(w io.Writer, exp api.ExperimentDetail) {
+	fmt.Fprintf(w, "%s  %s  %s\n", exp.Name, exp.ID, exp.Status)
+	fmt.Fprintf(w, "  %s\n", formatCounts(exp.Counts))
+	if exp.CostUSD > 0 {
+		fmt.Fprintf(w, "  cost $%s\n", money(exp.CostUSD))
+	}
+	if len(exp.Matrix) == 0 {
+		return
+	}
+	fmt.Fprintln(w)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TASK\tAGENT\tMODEL\tPASSED\tINFRA FAILED\tMEAN COST")
+	for _, c := range exp.Matrix {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%d\t$%.4f\n", c.Task, c.Agent, c.Model, c.Passed, c.Trials, c.InfraFailed, c.MeanCostUSD)
+	}
+	tw.Flush()
 }
 
 func logsCmd() *cobra.Command {
