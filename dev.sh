@@ -213,8 +213,15 @@ start_gateway() {
 start_runner() {
   log "Starting trial runner…"
   cd "$BACKEND_DIR"
-  # Until the runner is built it prints which milestone builds it and exits.
-  GATEWAY_URL="http://host.docker.internal:${GATEWAY_PORT}" \
+  # gateway-only sandboxes join an internal Docker network whose only exit
+  # is a relay to this gateway (scripts/gateway-network.sh, BUILD_GUIDE step 8).
+  if GATEWAY_PORT="$GATEWAY_PORT" ./scripts/gateway-network.sh >/dev/null; then
+    ok "gateway-only network ready."
+  else
+    warn "Could not set up the gateway-only network; gateway-only trials will fail as infra."
+  fi
+  GATEWAY_NETWORK="agent-orch-gateway" \
+  GATEWAY_URL="http://agent-orch-gateway-relay:${GATEWAY_PORT}" \
     ./bin/runner &
   RUNNER_PID=$!
   ok "Runner started (PID $RUNNER_PID)."
