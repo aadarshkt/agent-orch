@@ -470,6 +470,28 @@ them in mind.
 
 ## Things already in place
 
+Steps 1-15 are built (2026-12-03): every spec in `backend/spec/` passes, the
+hello experiment runs end to end, and `backend/bench/README.md` has the
+first measurements. Notes on where the build went its own way:
+
+- Trials are bulk-inserted with `INSERT ... SELECT FROM unnest(...)`, not
+  `COPY`: Postgres refuses `COPY FROM` into a table under row-level
+  security, which the API runs with.
+- RLS is applied per connection: the API's pool switches a connection to
+  the `orch_tenant` role and sets `app.tenant_id` when it is acquired for a
+  Principal, and resets it on release (`internal/tenancy/rls.go`). The
+  table owner (auth's key lookup, runner, gateway) bypasses the policies.
+- `Claim` locks the tenants with queued work before ranking, which makes
+  the concurrency cap exact under concurrent claims at the cost of claims
+  for one tenant taking turns; the lease benchmark is where to watch that.
+- Prices are an embedded `internal/gateway/pricing.yaml` (overridable with
+  `PRICING_FILE`) rather than a file under `backend/config/`, so the
+  binary can't ship without them.
+- Provider keys come from tenant secrets; `GATEWAY_ENV_PROVIDER_KEYS=1`
+  lets a single-tenant laptop use the gateway's own environment instead.
+
+Already in place before the build:
+
 - The backend is Go (moved from Python on 2026-12-03, before any milestone
   was built): four binaries in `backend/cmd/`, packages in `backend/internal/`.
 - Experiment schema and loader with strict validation (`internal/config/`)

@@ -16,9 +16,12 @@ scale, and seeing exactly why each run passed or failed.
 What the platform is for, who it serves and how we know it works:
 [docs/GOALS.md](docs/GOALS.md).
 
-The project is mid-rebuild. The platform's core pieces are scaffolded with
-their interfaces and spec tests, and are built step by step; see
-[docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md).
+The core is built (all 15 steps of [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md)):
+experiments run end to end in sandboxes, are graded and shown in a results
+matrix; model traffic goes through a recording, budget-enforcing gateway;
+leases are fair across tenants and survive runner crashes; tenants are
+isolated by API keys, encrypted secrets and row-level security. What comes
+next is the guide's "After the core" list.
 
 ## How it fits together
 
@@ -64,7 +67,9 @@ backend/
   internal/api/              HTTP routes and response shapes
   internal/gitfetch/         task repos checked out at a ref
   internal/storage/          artifact store (local disk or S3)
-  spec/                      specs for the pieces still to build
+  spec/                      the build guide's spec tests
+  bench/                     the step 15 measurements and their first numbers
+  scripts/                   the gateway-only Docker network
   docker/                    example agent harness images
   examples/                  runnable example experiments
 frontend/                    Next.js UI: experiments, results matrix, trials, fleet
@@ -83,13 +88,38 @@ That starts Postgres (port 5433), builds the backend into `backend/bin`,
 applies migrations, and runs the API (8010), the LLM gateway (8020), a
 runner, and the frontend (3001).
 
-Validate an experiment file (works today):
+`dev.sh` also creates the `gateway-only` sandbox network
+(`backend/scripts/gateway-network.sh`). `backend/.env` needs
+`API_KEY_PEPPER` and `SECRETS_MASTER_KEY` (see `backend/.env.example`).
+
+Run the hello experiment (8 trials, no model, no network):
 
 ```bash
 cd backend
-go run ./cmd/orch validate examples/hello/experiment.yaml
-# hello: 2 tasks x 2 agent/model variants x 2 seeds = 8 trials
+docker build --platform linux/amd64 \
+  -t ghcr.io/aadarshkt/agent-orch-test-cli:latest docker/test-agent
+go run ./cmd/orch admin bootstrap acme you@example.com   # prints an API key once
+export ORCH_API_KEY=ak_...
+go run ./cmd/orch run examples/hello/experiment.yaml --follow
 ```
+
+`greet` passes in every cell of the matrix and `greet-fail` fails in every
+cell, while every trial ends `succeeded`: the agent's exit code says it
+finished, the grader says whether it was right. Paste the key into the web
+UI's Settings page to see the same results there.
+
+For a real model, store a provider key for the tenant and run the
+OpenRouter example (one free-model trial through a `gateway-only` sandbox):
+
+```bash
+go run ./cmd/orch admin set-secret acme OPENROUTER_API_KEY < openrouter-key.txt
+docker build --platform linux/amd64 -t agent-orch-openrouter:latest docker/openrouter-agent
+go run ./cmd/orch run examples/openrouter/experiment.yaml --follow
+go run ./cmd/orch logs <trial-id>
+```
+
+Other commands: `orch status <experiment>`, `orch cancel <experiment>`,
+`orch admin set-limits <tenant> --monthly-budget 50 --max-concurrent 20`.
 
 ## Tests
 
@@ -98,7 +128,12 @@ cd backend
 go test ./...
 ```
 
-Specs for unbuilt pieces live in `backend/spec/` and report as SKIP with the
-build step that makes them pass; `go test ./spec/ -v` lists them. Once a
-piece is built, its specs run for real. The Postgres specs need
-`TEST_DATABASE_URL` (see `backend/internal/db/dbtest`); without it they skip.
+The build guide's specs live in `backend/spec/`; the rest of the tests sit
+next to the code. Tests that need Postgres skip unless `TEST_DATABASE_URL`
+points at a disposable database (see `backend/internal/db/dbtest`):
+
+```bash
+docker run -d --name orch-test-pg -e POSTGRES_PASSWORD=pg -p 5434:5432 postgres:16
+export TEST_DATABASE_URL='postgres://postgres:pg@localhost:5434/postgres?sslmode=disable'
+go test -race ./...
+```

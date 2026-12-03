@@ -182,6 +182,14 @@ run_migrations() {
     warn "Created .env from .env.example — edit it if needed."
   fi
 
+  # The services refuse to start without these; generate local ones once.
+  for var in API_KEY_PEPPER SECRETS_MASTER_KEY; do
+    if ! grep -qE "^${var}=.+" .env; then
+      echo "${var}=$(openssl rand -base64 32)" >> .env
+      ok "Generated ${var} in backend/.env."
+    fi
+  done
+
   ./bin/orch admin migrate
   ok "Database schema is at the latest migration."
 }
