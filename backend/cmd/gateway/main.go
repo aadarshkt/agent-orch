@@ -11,7 +11,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -55,22 +54,9 @@ func run(ctx context.Context, addr string) error {
 	defer pool.Close()
 
 	sink := telemetry.NewPostgresBatchSink(pool)
-	flushDone := make(chan struct{})
-	go func() {
-		defer close(flushDone)
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := sink.Flush(ctx); err != nil {
-					slog.Error("flush llm calls", "err", err)
-				}
-			}
-		}
-	}()
+	sinkCtx, stopSink := context.WithCancel(context.WithoutCancel(ctx))
+	sinkDone := make(chan struct{})
+	go func() { sink.Run(sinkCtx); close(sinkDone) }()
 
 	resolver := &gateway.DBResolver{DB: pool, ProviderKeys: gateway.EnvProviderKeys}
 	// No overall client timeout: a streamed answer can legitimately run for
@@ -83,11 +69,8 @@ func run(ctx context.Context, addr string) error {
 		ForceAttemptHTTP2:     true,
 	}}
 	err = serve.Run(ctx, "gateway", addr, gateway.New(resolver, sink, upstream))
-	<-flushDone
-	finalCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if flushErr := sink.Flush(finalCtx); flushErr != nil {
-		slog.Error("final flush", "err", flushErr)
-	}
+	// Requests have finished (graceful shutdown); write their calls.
+	stopSink()
+	<-sinkDone
 	return err
 }

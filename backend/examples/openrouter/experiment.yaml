@@ -1,0 +1,41 @@
+# One real model call through the gateway (BUILD_GUIDE step 9): the
+# openrouter harness, a free OpenRouter model, and a gateway-only sandbox,
+# so the only thing the agent can reach is the gateway.
+#
+# Needs OPENROUTER_API_KEY in the gateway's environment (backend/.env) and
+# the image built for the runner's platform:
+#
+#   docker build --platform linux/amd64 -t agent-orch-openrouter:latest docker/openrouter-agent
+#   go run ./cmd/orch run examples/openrouter/experiment.yaml --follow
+version: 1
+name: openrouter-smoke
+description: One trial against a free OpenRouter model, through the gateway.
+
+runtimes:
+  - name: openrouter
+    image: agent-orch-openrouter:latest
+    command: ["/agent/run.sh"]
+    env:
+      OPENROUTER_MAX_TOKENS: "256"
+
+tasks:
+  source: dir
+  path: ./tasks
+
+agents:
+  - name: openrouter
+    runtime: openrouter
+    models: ["nvidia/nemotron-3.5-lightning:free"]
+
+limits:
+  timeout: 5m
+
+budget:
+  per_trial_usd: 0.05
+
+sandbox:
+  network: gateway-only
+
+graders:
+  - type: command
+    name: wrote_report

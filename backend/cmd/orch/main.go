@@ -278,7 +278,7 @@ func logsCmd() *cobra.Command {
 		Short: "Stream /trials/{id}/events until the trial ends",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return todo.Step(9)
+			return followLogs(cmd.Context(), cmd.OutOrStdout(), args[0])
 		},
 	}
 }

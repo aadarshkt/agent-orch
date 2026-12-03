@@ -3,14 +3,13 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import ApiState from '@/app/components/ApiState';
+import TrialLog from '@/app/components/run/TrialLog';
 import type { Grade, LlmCall, Trial } from '@/lib/api';
 import { formatDuration, formatTime, formatUsd, statusBadge } from '@/lib/format';
 import { useApi } from '@/lib/useApi';
 
-/* One trial: what it was, how it ended, and its trajectory as the model saw
-   it (every call the gateway proxied, in order). The live log panel arrives
-   with the events stream (BUILD_GUIDE milestone 5); EventLog in
-   components/run is ready for it. */
+/* One trial: what it was, how it ended, its live log, and its trajectory as
+   the model saw it (every call the gateway proxied, in order). */
 export default function TrialPage() {
   const { id } = useParams<{ id: string }>();
   const trial = useApi<Trial>(`/trials/${id}`, 3000);
@@ -72,6 +71,11 @@ export default function TrialPage() {
           </tbody>
         </table>
       )}
+
+      <h2 className="heading mb-4">Log</h2>
+      <div className="mb-6">
+        <TrialLog key={id} trialId={id} />
+      </div>
 
       <h2 className="heading mb-4">Trajectory</h2>
       <ApiState loading={calls.loading} error={calls.error} hasData={calls.data !== null} />

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -97,39 +98,176 @@ func (s *MemorySink) LLMCalls() []LLMCall {
 
 // PostgresBatchSink buffers records and writes them in batches.
 //
+// Two triggers: a batch is written when the buffer reaches BatchSize
+// records, or every FlushInterval, whichever comes first (Run is the
+// goroutine that does it). The buffer is bounded at MaxBuffered: when the
+// database falls behind, log lines are dropped first (a new one is refused,
+// or the oldest one makes room for a status event), and each trial gets a
+// note saying how many of its lines were lost. Status events and model calls
+// are never dropped for log lines' sake.
+//
 // BUILD_GUIDE step 5 (simple: Emit appends, Flush inserts) and step 9 (the
 // triggers and backpressure).
 type PostgresBatchSink struct {
-	DB *pgxpool.Pool
+	DB            *pgxpool.Pool
+	BatchSize     int
+	FlushInterval time.Duration
+	MaxBuffered   int
 
 	mu       sync.Mutex
 	events   []TrialEvent
 	llmCalls []LLMCall
+	dropped  map[uuid.UUID]*droppedLines
+	kick     chan struct{}
+	flushMu  sync.Mutex // one write at a time, so batches land in order
+}
+
+type droppedLines struct {
+	tenantID uuid.UUID
+	count    int
+	lastSeq  int
 }
 
 func NewPostgresBatchSink(pool *pgxpool.Pool) *PostgresBatchSink {
-	return &PostgresBatchSink{DB: pool}
+	return &PostgresBatchSink{
+		DB:            pool,
+		BatchSize:     500,
+		FlushInterval: 200 * time.Millisecond,
+		MaxBuffered:   50_000,
+		dropped:       map[uuid.UUID]*droppedLines{},
+		kick:          make(chan struct{}, 1),
+	}
 }
 
+// Emit queues an event without blocking; see the type's comment for what
+// happens when the buffer is full.
 func (s *PostgresBatchSink) Emit(e TrialEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.full() {
+		if e.Kind == "log" || !s.evictOldestLog() {
+			if e.Kind == "log" {
+				s.countDropped(e)
+				return
+			}
+			// Nothing left to evict: a status event still goes in, past
+			// the bound, rather than be lost.
+		}
+	}
 	s.events = append(s.events, e)
+	s.maybeKick()
 }
 
 func (s *PostgresBatchSink) EmitLLMCall(c LLMCall) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.full() {
+		s.evictOldestLog()
+	}
 	s.llmCalls = append(s.llmCalls, c)
+	s.maybeKick()
 }
 
-// Flush writes everything queued so far, each kind with one COPY.
+func (s *PostgresBatchSink) full() bool {
+	return s.MaxBuffered > 0 && len(s.events)+len(s.llmCalls) >= s.MaxBuffered
+}
+
+// evictOldestLog drops the oldest buffered log line; false if there is none.
+func (s *PostgresBatchSink) evictOldestLog() bool {
+	for i, e := range s.events {
+		if e.Kind == "log" {
+			s.countDropped(e)
+			s.events = append(s.events[:i], s.events[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (s *PostgresBatchSink) countDropped(e TrialEvent) {
+	if s.dropped == nil {
+		s.dropped = map[uuid.UUID]*droppedLines{}
+	}
+	d := s.dropped[e.TrialID]
+	if d == nil {
+		d = &droppedLines{tenantID: e.TenantID}
+		s.dropped[e.TrialID] = d
+	}
+	d.count++
+	d.lastSeq = e.Seq
+}
+
+func (s *PostgresBatchSink) maybeKick() {
+	if s.kick != nil && len(s.events)+len(s.llmCalls) >= s.BatchSize && s.BatchSize > 0 {
+		select {
+		case s.kick <- struct{}{}:
+		default: // a flush is already due
+		}
+	}
+}
+
+// Run flushes on the two triggers until ctx is done, then flushes what is
+// left (on a fresh, bounded context) and returns.
+func (s *PostgresBatchSink) Run(ctx context.Context) {
+	interval := s.FlushInterval
+	if interval <= 0 {
+		interval = 200 * time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			if err := s.Flush(final); err != nil {
+				slog.Error("final trace flush", "err", err)
+			}
+			cancel()
+			return
+		case <-ticker.C:
+		case <-s.kick:
+		}
+		if err := s.Flush(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("trace flush", "err", err)
+		}
+	}
+}
+
+// Flush writes everything queued so far, each kind with one COPY. A batch
+// that fails to write goes back to the front of the buffer (within its
+// bound) for the next flush.
 func (s *PostgresBatchSink) Flush(ctx context.Context) error {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
 	s.mu.Lock()
 	events, calls := s.events, s.llmCalls
 	s.events, s.llmCalls = nil, nil
+	for trialID, d := range s.dropped {
+		events = append(events, TrialEvent{
+			TenantID: d.tenantID, TrialID: trialID, Seq: d.lastSeq, TS: time.Now().UTC(), Kind: "note",
+			Data: map[string]any{"message": fmt.Sprintf("%d log lines dropped: the trace store fell behind", d.count),
+				"source": "telemetry", "level": "warn"},
+		})
+	}
+	clear(s.dropped)
 	s.mu.Unlock()
-	return errors.Join(insertEvents(ctx, s.DB, events), insertLLMCalls(ctx, s.DB, calls))
+
+	eventsErr := insertEvents(ctx, s.DB, events)
+	callsErr := insertLLMCalls(ctx, s.DB, calls)
+	if eventsErr != nil || callsErr != nil {
+		s.mu.Lock()
+		if eventsErr != nil {
+			s.events = append(events, s.events...)
+		}
+		if callsErr != nil {
+			s.llmCalls = append(calls, s.llmCalls...)
+		}
+		for s.full() && s.evictOldestLog() {
+		}
+		s.mu.Unlock()
+	}
+	return errors.Join(eventsErr, callsErr)
 }
 
 var eventColumns = []string{"tenant_id", "trial_id", "seq", "ts", "kind", "data"}

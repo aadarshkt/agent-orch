@@ -84,7 +84,15 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 
-	r := runner.New(cfg, pool, sandbox.NewDockerProvider(), telemetry.NewPostgresBatchSink(pool))
+	sink := telemetry.NewPostgresBatchSink(pool)
+	// The sink outlives the runner's drain: it stops only after the last
+	// trial has emitted its final status.
+	sinkCtx, stopSink := context.WithCancel(context.WithoutCancel(ctx))
+	sinkDone := make(chan struct{})
+	go func() { sink.Run(sinkCtx); close(sinkDone) }()
+	defer func() { stopSink(); <-sinkDone }()
+
+	r := runner.New(cfg, pool, sandbox.NewDockerProvider(), sink)
 	r.Artifacts = artifacts
 	return r.Run(ctx)
 }
