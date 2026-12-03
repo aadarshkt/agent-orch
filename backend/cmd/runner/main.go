@@ -3,8 +3,10 @@
 //
 //	go run ./cmd/runner
 //
-// Settings come from the environment: RUNNER_CAPACITY, WORKSPACE_ROOT,
-// GATEWAY_URL, DATABASE_URL.
+// Settings come from the environment: RUNNER_CAPACITY, RUNNER_ID,
+// WORKSPACE_ROOT, GATEWAY_URL, GATEWAY_NETWORK, GIT_CACHE_ROOT,
+// KEEP_WORKSPACES=1, DATABASE_URL, API_KEY_PEPPER, and S3_BUCKET for
+// artifacts.
 package main
 
 import (
@@ -21,7 +23,9 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/runner"
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
+	"github.com/aadarshkt/agent-orch/backend/internal/storage"
 	"github.com/aadarshkt/agent-orch/backend/internal/telemetry"
+	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
@@ -57,6 +61,22 @@ func run(ctx context.Context) error {
 	if v := os.Getenv("GATEWAY_URL"); v != "" {
 		cfg.GatewayURL = v
 	}
+	cfg.GatewayNetwork = os.Getenv("GATEWAY_NETWORK")
+	cfg.GitCacheRoot = os.Getenv("GIT_CACHE_ROOT")
+	cfg.KeepWorkspaces = os.Getenv("KEEP_WORKSPACES") == "1"
+	if v := os.Getenv("RUNNER_ID"); v != "" {
+		cfg.RunnerID = v
+	}
+	if err := tenancy.RequirePepper(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
+		return err
+	}
+	artifacts, err := storage.FromEnv(ctx)
+	if err != nil {
+		return err
+	}
 
 	pool, err := db.Open(ctx, db.URL())
 	if err != nil {
@@ -65,5 +85,6 @@ func run(ctx context.Context) error {
 	defer pool.Close()
 
 	r := runner.New(cfg, pool, sandbox.NewDockerProvider(), telemetry.NewPostgresBatchSink(pool))
+	r.Artifacts = artifacts
 	return r.Run(ctx)
 }

@@ -8,14 +8,16 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
-
-	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
 type TrialEvent struct {
@@ -95,30 +97,99 @@ func (s *MemorySink) LLMCalls() []LLMCall {
 
 // PostgresBatchSink buffers records and writes them in batches.
 //
-// Design it around two triggers: flush when the buffer reaches N records or
-// T milliseconds have passed, whichever comes first (a goroutine with a
-// time.Ticker and a channel is the usual shape). Decide what happens when
-// the database is slow and the buffer keeps growing: bound it, and drop log
-// lines before status events.
-//
 // BUILD_GUIDE step 5 (simple: Emit appends, Flush inserts) and step 9 (the
 // triggers and backpressure).
 type PostgresBatchSink struct {
 	DB *pgxpool.Pool
+
+	mu       sync.Mutex
+	events   []TrialEvent
+	llmCalls []LLMCall
 }
 
 func NewPostgresBatchSink(pool *pgxpool.Pool) *PostgresBatchSink {
 	return &PostgresBatchSink{DB: pool}
 }
 
-func (s *PostgresBatchSink) Emit(TrialEvent) {
-	panic(todo.Step(5))
+func (s *PostgresBatchSink) Emit(e TrialEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, e)
 }
 
-func (s *PostgresBatchSink) EmitLLMCall(LLMCall) {
-	panic(todo.Step(5))
+func (s *PostgresBatchSink) EmitLLMCall(c LLMCall) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.llmCalls = append(s.llmCalls, c)
 }
 
-func (s *PostgresBatchSink) Flush(context.Context) error {
-	return todo.Step(5)
+// Flush writes everything queued so far, each kind with one COPY.
+func (s *PostgresBatchSink) Flush(ctx context.Context) error {
+	s.mu.Lock()
+	events, calls := s.events, s.llmCalls
+	s.events, s.llmCalls = nil, nil
+	s.mu.Unlock()
+	return errors.Join(insertEvents(ctx, s.DB, events), insertLLMCalls(ctx, s.DB, calls))
+}
+
+var eventColumns = []string{"tenant_id", "trial_id", "seq", "ts", "kind", "data"}
+
+func insertEvents(ctx context.Context, pool *pgxpool.Pool, events []TrialEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(events))
+	for i, e := range events {
+		rows[i] = []any{e.TenantID, e.TrialID, e.Seq, e.TS, e.Kind, jsonValue(e.Data)}
+	}
+	_, err := pool.CopyFrom(ctx, pgx.Identifier{"trial_events"}, eventColumns, pgx.CopyFromRows(rows))
+	if err != nil {
+		return fmt.Errorf("write %d trial events: %w", len(events), err)
+	}
+	return nil
+}
+
+var llmCallColumns = []string{
+	"tenant_id", "trial_id", "seq", "provider", "model", "started_at", "duration_ms", "status_code",
+	"input_tokens", "output_tokens", "cost_usd", "stop_reason", "tool_calls", "request_key", "response_key", "error",
+}
+
+func insertLLMCalls(ctx context.Context, pool *pgxpool.Pool, calls []LLMCall) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(calls))
+	for i, c := range calls {
+		toolCalls := c.ToolCalls
+		if toolCalls == nil {
+			toolCalls = []map[string]any{}
+		}
+		rows[i] = []any{
+			c.TenantID, c.TrialID, c.Seq, c.Provider, c.Model, c.StartedAt, c.DurationMS, c.StatusCode,
+			c.InputTokens, c.OutputTokens, c.CostUSD, nullIfEmpty(c.StopReason), jsonValue(toolCalls),
+			nullIfEmpty(c.RequestKey), nullIfEmpty(c.ResponseKey), nullIfEmpty(c.Error),
+		}
+	}
+	_, err := pool.CopyFrom(ctx, pgx.Identifier{"llm_calls"}, llmCallColumns, pgx.CopyFromRows(rows))
+	if err != nil {
+		return fmt.Errorf("write %d llm calls: %w", len(calls), err)
+	}
+	return nil
+}
+
+// jsonValue encodes v for a JSONB column; a value that can't be encoded is
+// stored as its error rather than failing the whole batch.
+func jsonValue(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		raw, _ = json.Marshal(map[string]string{"unencodable": err.Error()})
+	}
+	return raw
+}
+
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

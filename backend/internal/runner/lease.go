@@ -12,9 +12,12 @@ package runner
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/todo"
@@ -34,7 +37,46 @@ const LeaseDuration = 60 * time.Second
 //   - within a tenant: higher priority first, then oldest queued_at;
 //   - claimed trials get status=leased, attempts+1, lease fields set.
 func Claim(ctx context.Context, q db.DBTX, runnerID string, limit int, now time.Time, lease time.Duration) ([]db.Trial, error) {
-	return nil, todo.Step(5)
+	if limit <= 0 {
+		return nil, nil
+	}
+	// FOR UPDATE SKIP LOCKED: rows another runner's claim has locked are
+	// skipped instead of waited on, so concurrent claims each get different
+	// trials without queueing behind one another.
+	rows, err := q.Query(ctx, `UPDATE trials
+		SET status = 'leased', lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1
+		WHERE id IN (
+			SELECT id FROM trials
+			WHERE status = 'queued'
+			ORDER BY priority DESC, queued_at, id
+			LIMIT $3
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING *`, runnerID, now.Add(lease), limit)
+	if err != nil {
+		return nil, fmt.Errorf("claim: %w", err)
+	}
+	trials, err := pgx.CollectRows(rows, pgx.RowToStructByName[db.Trial])
+	if err != nil {
+		return nil, fmt.Errorf("claim: %w", err)
+	}
+	sortClaimed(trials)
+	return trials, nil
+}
+
+// sortClaimed puts claimed trials in run order. RETURNING gives rows in no
+// particular order.
+func sortClaimed(trials []db.Trial) {
+	sort.Slice(trials, func(i, j int) bool {
+		a, b := trials[i], trials[j]
+		if a.Priority != b.Priority {
+			return a.Priority > b.Priority
+		}
+		if !a.QueuedAt.Equal(b.QueuedAt) {
+			return a.QueuedAt.Before(b.QueuedAt)
+		}
+		return a.ID.String() < b.ID.String()
+	})
 }
 
 // Renew extends the leases runnerID still holds. It returns the ids it has
@@ -49,7 +91,17 @@ func Renew(ctx context.Context, q db.DBTX, runnerID string, trialIDs []uuid.UUID
 // elsewhere, so this late result must be dropped, not written over the new
 // attempt (the classic zombie-worker bug).
 func Complete(ctx context.Context, q db.DBTX, runnerID string, trialID uuid.UUID, outcome Outcome, now time.Time) (bool, error) {
-	return false, todo.Step(5)
+	// The lease_owner and status conditions are the fence: a runner whose
+	// lease was reaped (and maybe re-claimed by another) changes nothing.
+	tag, err := q.Exec(ctx, `UPDATE trials
+		SET status = $3, failure_kind = NULLIF($4, ''), error = NULLIF($5, ''), exit_code = $6,
+			finished_at = $7, lease_expires_at = NULL
+		WHERE id = $1 AND lease_owner = $2 AND status IN ('leased', 'running')`,
+		trialID, runnerID, outcome.Status, outcome.FailureKind, outcome.Error, outcome.ExitCode, now)
+	if err != nil {
+		return false, fmt.Errorf("complete trial %s: %w", trialID, err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // ReapExpired requeues trials whose lease expired, and fails them (infra)
