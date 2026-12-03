@@ -344,6 +344,51 @@ func (p *DockerProvider) Create(opts CreateOptions) (Sandbox, error) {
 	}, nil
 }
 
+// ListLabelled lists containers carrying every one of labels.
+func (p *DockerProvider) ListLabelled(ctx context.Context, labels map[string]string) ([]Labelled, error) {
+	args := []string{"ps", "-a", "--no-trunc", "--format", "{{.Names}}\t{{.Labels}}"}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "--filter", "label="+k+"="+labels[k])
+	}
+	out, err := exec.CommandContext(ctx, p.DockerBin, args...).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("docker ps: %s", strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return nil, err
+	}
+	var found []Labelled
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		name, rawLabels, ok := strings.Cut(line, "\t")
+		if !ok || name == "" {
+			continue
+		}
+		l := Labelled{Name: name, Labels: map[string]string{}}
+		for _, pair := range strings.Split(rawLabels, ",") {
+			if k, v, ok := strings.Cut(pair, "="); ok {
+				l.Labels[k] = v
+			}
+		}
+		found = append(found, l)
+	}
+	return found, nil
+}
+
+// Remove force-removes a container by name.
+func (p *DockerProvider) Remove(ctx context.Context, name string) error {
+	out, err := exec.CommandContext(ctx, p.DockerBin, "rm", "-f", name).CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "No such container") {
+		return fmt.Errorf("docker rm %s: %s", name, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // checkEnvFileOutside refuses an env file inside the workspace, comparing
 // both the lexical paths and, where they exist, the resolved ones (a link
 // in either path must not hide that one is inside the other).

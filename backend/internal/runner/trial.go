@@ -198,7 +198,7 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 		onOutput(line)
 	})
 	t.note("timings", map[string]any{
-		"leased_to_running_ms": started.Sub(leasedAt(trial)).Milliseconds(),
+		"leased_to_running_ms": started.Sub(t.leasedAt()).Milliseconds(),
 		"stage_ms":             stageMS,
 		"first_output_ms":      firstOutput.Load() - 1,
 		"agent_ms":             time.Since(runStart).Milliseconds(),
@@ -622,9 +622,13 @@ const (
 	LabelRunner = "orch.runner"
 )
 
-func leasedAt(trial db.Trial) time.Time {
-	if trial.LeaseExpiresAt != nil {
-		return trial.LeaseExpiresAt.Add(-LeaseDuration)
+func (t *trialRun) leasedAt() time.Time {
+	lease := t.r.Config.Lease
+	if lease <= 0 {
+		lease = LeaseDuration
+	}
+	if t.trial.LeaseExpiresAt != nil {
+		return t.trial.LeaseExpiresAt.Add(-lease)
 	}
 	return time.Now()
 }

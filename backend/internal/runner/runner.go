@@ -23,6 +23,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,7 +39,6 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
 	"github.com/aadarshkt/agent-orch/backend/internal/storage"
 	"github.com/aadarshkt/agent-orch/backend/internal/telemetry"
-	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
 type Config struct {
@@ -63,7 +63,10 @@ type Config struct {
 	// DrainTimeout is how long a stopping runner lets running trials
 	// finish before cancelling them.
 	DrainTimeout time.Duration
-	Version      string
+	// Lease is how long a claim or renewal holds a trial; renewals happen
+	// every Lease/3.
+	Lease   time.Duration
+	Version string
 }
 
 func DefaultConfig() Config {
@@ -76,6 +79,7 @@ func DefaultConfig() Config {
 		WorkspaceRoot:     "/tmp/agent-orch/trials",
 		GatewayURL:        "http://gateway:8020",
 		DrainTimeout:      5 * time.Minute,
+		Lease:             LeaseDuration,
 		Version:           "dev",
 	}
 }
@@ -110,21 +114,139 @@ func New(cfg Config, pool *pgxpool.Pool, provider sandbox.Provider, sink telemet
 }
 
 // Run is the loop above, until ctx is cancelled (SIGTERM). Then it stops
-// claiming, lets running trials finish (or until a drain timeout), and
-// returns.
+// claiming, keeps renewing the leases of running trials while they finish
+// (up to DrainTimeout), releases whatever is still running back to the
+// queue, and returns.
 func (r *Runner) Run(ctx context.Context) error {
-	slog.Info("runner started", "id", r.Config.RunnerID, "capacity", r.Config.Capacity)
-	ticker := time.NewTicker(r.Config.PollInterval)
-	defer ticker.Stop()
+	cfg := r.Config
+	if cfg.Lease <= 0 {
+		cfg.Lease = LeaseDuration
+		r.Config.Lease = LeaseDuration
+	}
+	// Database work keeps going while draining, after ctx is cancelled.
+	bg := context.WithoutCancel(ctx)
+	started := time.Now()
+
+	if err := r.ReapOrphans(ctx); err != nil {
+		slog.Warn("reap orphaned sandboxes", "err", err)
+	}
+	if err := r.heartbeat(bg, started, false); err != nil {
+		return fmt.Errorf("register runner: %w", err)
+	}
+	slog.Info("runner started", "id", cfg.RunnerID, "capacity", cfg.Capacity)
+
+	poll := time.NewTicker(cfg.PollInterval)
+	defer poll.Stop()
+	beat := time.NewTicker(cfg.HeartbeatInterval)
+	defer beat.Stop()
+	renew := time.NewTicker(cfg.Lease / 3)
+	defer renew.Stop()
+
+	var drainDeadline <-chan time.Time
+	draining := false
+	done := ctx.Done()
 	for {
-		if err := r.claimAndStart(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("claim failed", "err", err)
+		if !draining {
+			if _, err := ReapExpired(bg, r.DB, time.Now()); err != nil {
+				slog.Error("reap expired leases", "err", err)
+			}
+			if err := r.claimAndStart(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("claim failed", "err", err)
+			}
+		} else if r.runningCount() == 0 {
+			break
 		}
 		select {
-		case <-ctx.Done():
-			return r.drain()
-		case <-ticker.C:
+		case <-done:
+			done = nil
+			draining = true
+			drainDeadline = time.After(cfg.DrainTimeout)
+			slog.Info("draining", "running", r.runningCount(), "timeout", cfg.DrainTimeout)
+			_ = r.heartbeat(bg, started, true)
+		case <-drainDeadline:
+			drainDeadline = nil
+			r.stopAll(errShutdown)
+		case <-beat.C:
+			if err := r.heartbeat(bg, started, draining); err != nil {
+				slog.Error("heartbeat", "err", err)
+			}
+		case <-renew.C:
+			r.renewLeases(bg)
+		case <-poll.C:
 		}
+	}
+	r.wg.Wait()
+	if _, err := r.DB.Exec(bg, `DELETE FROM runners WHERE id = $1`, cfg.RunnerID); err != nil {
+		slog.Warn("deregister runner", "err", err)
+	}
+	slog.Info("runner stopped", "id", cfg.RunnerID)
+	return nil
+}
+
+// heartbeat records that this runner is alive, how full it is, and whether
+// it is draining.
+func (r *Runner) heartbeat(ctx context.Context, started time.Time, draining bool) error {
+	host, _ := os.Hostname()
+	labels, _ := json.Marshal(map[string]any{"draining": draining})
+	_, err := r.DB.Exec(ctx, `INSERT INTO runners (id, host, version, capacity, running, labels, started_at, last_heartbeat_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+		ON CONFLICT (id) DO UPDATE SET host = EXCLUDED.host, version = EXCLUDED.version,
+			capacity = EXCLUDED.capacity, running = EXCLUDED.running, labels = EXCLUDED.labels,
+			started_at = EXCLUDED.started_at, last_heartbeat_at = now()`,
+		r.Config.RunnerID, host, r.Config.Version, r.Config.Capacity, r.runningCount(), json.RawMessage(labels), started)
+	return err
+}
+
+// renewLeases extends the leases of running trials and stops the ones it
+// lost: cancelled ones record a cancelled outcome, taken-over ones just
+// stop.
+func (r *Runner) renewLeases(ctx context.Context) {
+	ids := r.runningIDs()
+	if len(ids) == 0 {
+		return
+	}
+	lost, err := Renew(ctx, r.DB, r.Config.RunnerID, ids, time.Now(), r.Config.Lease)
+	if err != nil {
+		slog.Error("renew leases", "err", err)
+		return
+	}
+	if len(lost) == 0 {
+		return
+	}
+	rows, err := r.DB.Query(ctx, `SELECT id FROM trials WHERE id = ANY($1) AND cancel_requested
+		AND lease_owner = $2 AND status IN ('leased', 'running')`, lost, r.Config.RunnerID)
+	cancelled := map[uuid.UUID]bool{}
+	if err == nil {
+		ids, _ := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		for _, id := range ids {
+			cancelled[id] = true
+		}
+	}
+	for _, id := range lost {
+		if cancelled[id] {
+			r.stop(id, errCancelRequested)
+		} else {
+			slog.Warn("lost a trial's lease; stopping it", "trial", id)
+			r.stop(id, errLeaseLost)
+		}
+	}
+}
+
+func (r *Runner) runningIDs() []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]uuid.UUID, 0, len(r.running))
+	for id := range r.running {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (r *Runner) stopAll(cause error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, cancel := range r.running {
+		cancel(cause)
 	}
 }
 
@@ -138,7 +260,7 @@ func (r *Runner) claimAndStart(ctx context.Context) error {
 	var claimed []db.Trial
 	err := pgx.BeginFunc(ctx, r.DB, func(tx pgx.Tx) error {
 		var err error
-		claimed, err = Claim(ctx, tx, r.Config.RunnerID, free, time.Now(), LeaseDuration)
+		claimed, err = Claim(ctx, tx, r.Config.RunnerID, free, time.Now(), r.Config.Lease)
 		return err
 	})
 	if err != nil {
@@ -190,34 +312,43 @@ func (r *Runner) stop(id uuid.UUID, cause error) bool {
 	return ok
 }
 
-// drain waits for running trials, up to DrainTimeout, then stops the rest
-// (they are released back to the queue) and waits for them to clean up.
-func (r *Runner) drain() error {
-	done := make(chan struct{})
-	go func() {
-		r.wg.Wait()
-		close(done)
-	}()
-	if n := r.runningCount(); n > 0 {
-		slog.Info("draining", "running", n, "timeout", r.Config.DrainTimeout)
-	}
-	select {
-	case <-done:
-	case <-time.After(r.Config.DrainTimeout):
-		r.mu.Lock()
-		for _, cancel := range r.running {
-			cancel(errShutdown)
-		}
-		r.mu.Unlock()
-		<-done
-	}
-	slog.Info("runner stopped", "id", r.Config.RunnerID)
-	return nil
-}
-
 // ReapOrphans runs at startup: it removes containers labelled with this
 // runner's id that no held lease accounts for (left by a crash). Needs
 // sandbox labels (step 3).
+//
+// Every sandbox this process runs is labelled with its runner id and trial
+// id. At startup this process runs nothing, so any container carrying its
+// runner id is a leftover. Leases this runner id still holds belong to the
+// crashed process: they are expired now, so the reaper requeues them at
+// once instead of a lease period later.
 func (r *Runner) ReapOrphans(ctx context.Context) error {
-	return todo.Step(12)
+	if _, err := r.DB.Exec(ctx, `UPDATE trials SET lease_expires_at = now()
+		WHERE lease_owner = $1 AND status IN ('leased', 'running')`, r.Config.RunnerID); err != nil {
+		return fmt.Errorf("expire stale leases: %w", err)
+	}
+	reaper, ok := r.Provider.(sandbox.Reaper)
+	if !ok {
+		return nil
+	}
+	found, err := reaper.ListLabelled(ctx, map[string]string{LabelRunner: r.Config.RunnerID})
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	held := make(map[string]bool, len(r.running))
+	for id := range r.running {
+		held[id.String()] = true
+	}
+	r.mu.Unlock()
+	var errs []error
+	for _, sb := range found {
+		if held[sb.Labels[LabelTrial]] {
+			continue
+		}
+		slog.Info("removing orphaned sandbox", "name", sb.Name, "trial", sb.Labels[LabelTrial])
+		if err := reaper.Remove(ctx, sb.Name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -99,6 +99,22 @@ type Provider interface {
 	Create(opts CreateOptions) (Sandbox, error)
 }
 
+// Labelled is a sandbox found by its labels.
+type Labelled struct {
+	Name   string
+	Labels map[string]string
+}
+
+// Reaper is implemented by providers that can find and remove sandboxes by
+// label, so a restarted runner can clean up the ones it left behind.
+type Reaper interface {
+	// ListLabelled returns every sandbox (running or not) carrying all of
+	// labels.
+	ListLabelled(ctx context.Context, labels map[string]string) ([]Labelled, error)
+	// Remove stops and removes a sandbox by name.
+	Remove(ctx context.Context, name string) error
+}
+
 // ResolveInside joins relative onto root, refusing any result that resolves
 // outside it (see fsutil.ResolveInside).
 func ResolveInside(root, relative string) (string, error) {

@@ -187,3 +187,21 @@ func TestCancelExperiment(t *testing.T) {
 		t.Fatalf("%d trials flagged", flagged)
 	}
 }
+
+func TestFleet(t *testing.T) {
+	w := newAPIWorld(t)
+	key := w.key("acme", "viewer")
+	ctx := context.Background()
+	_, err := w.pool.Exec(ctx, `INSERT INTO runners (id, host, capacity, running, last_heartbeat_at) VALUES
+		('alive', 'h1', 20, 3, now()), ('stale', 'h2', 20, 0, now() - interval '5 minutes')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out FleetOut
+	if code := w.do("GET", "/fleet", key, nil, &out); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if len(out.Runners) != 2 || !out.Runners[0].Healthy || out.Runners[1].Healthy {
+		t.Fatalf("runners = %+v", out.Runners)
+	}
+}
