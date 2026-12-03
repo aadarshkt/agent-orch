@@ -31,3 +31,7 @@ infra/*.tfvars
 infra/crash.log
 # Go build output (dev.sh builds the backend binaries here)
 backend/bin/
+
+# Schema migrations are embedded into the Go binary (internal/db/db.go), so
+# they must be tracked even where a global gitignore excludes *.sql.
+!backend/internal/db/migrations/*.sql
