@@ -182,7 +182,39 @@ func (c *StatusCounts) add(status string, n int) {
 	}
 }
 
-// matrix is filled in by BUILD_GUIDE step 6.
+// matrix is one cell per (task, agent, model), aggregated over seeds, in
+// one grouped query. A trial passes when it has at least one grade and
+// every grade passed; an ungradable grade (passed NULL) doesn't pass.
 func (s *Server) matrix(ctx context.Context, tenantID, experimentID uuid.UUID) ([]MatrixCell, error) {
-	return []MatrixCell{}, nil
+	rows, err := s.DB.Query(ctx, `
+		WITH per_trial AS (
+			SELECT t.id, k.external_id AS task, t.agent_name, t.model, t.failure_kind, t.cost_usd,
+				count(g.id) > 0 AND bool_and(coalesce(g.passed, false)) AS passed
+			FROM trials t
+			JOIN tasks k ON k.id = t.task_id
+			LEFT JOIN grades g ON g.trial_id = t.id
+			WHERE t.experiment_id = $1 AND t.tenant_id = $2
+			GROUP BY t.id, k.external_id
+		)
+		SELECT task, agent_name, model, count(*),
+			count(*) FILTER (WHERE passed),
+			count(*) FILTER (WHERE failure_kind = 'infra'),
+			coalesce(avg(cost_usd), 0)::float8,
+			array_agg(id ORDER BY id)
+		FROM per_trial
+		GROUP BY task, agent_name, model
+		ORDER BY task, agent_name, model`, experimentID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cells := []MatrixCell{}
+	for rows.Next() {
+		var c MatrixCell
+		if err := rows.Scan(&c.Task, &c.Agent, &c.Model, &c.Trials, &c.Passed, &c.InfraFailed, &c.MeanCostUSD, &c.TrialIDs); err != nil {
+			return nil, err
+		}
+		cells = append(cells, c)
+	}
+	return cells, rows.Err()
 }

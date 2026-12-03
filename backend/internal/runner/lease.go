@@ -12,6 +12,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -93,15 +94,51 @@ func Renew(ctx context.Context, q db.DBTX, runnerID string, trialIDs []uuid.UUID
 func Complete(ctx context.Context, q db.DBTX, runnerID string, trialID uuid.UUID, outcome Outcome, now time.Time) (bool, error) {
 	// The lease_owner and status conditions are the fence: a runner whose
 	// lease was reaped (and maybe re-claimed by another) changes nothing.
-	tag, err := q.Exec(ctx, `UPDATE trials
+	var experimentID uuid.UUID
+	err := q.QueryRow(ctx, `UPDATE trials
 		SET status = $3, failure_kind = NULLIF($4, ''), error = NULLIF($5, ''), exit_code = $6,
 			finished_at = $7, lease_expires_at = NULL
-		WHERE id = $1 AND lease_owner = $2 AND status IN ('leased', 'running')`,
-		trialID, runnerID, outcome.Status, outcome.FailureKind, outcome.Error, outcome.ExitCode, now)
+		WHERE id = $1 AND lease_owner = $2 AND status IN ('leased', 'running')
+		RETURNING experiment_id`,
+		trialID, runnerID, outcome.Status, outcome.FailureKind, outcome.Error, outcome.ExitCode, now,
+	).Scan(&experimentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("complete trial %s: %w", trialID, err)
 	}
-	return tag.RowsAffected() == 1, nil
+	if err := FinishExperimentIfDone(ctx, q, experimentID, now); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// FinishExperimentIfDone marks an experiment finished once none of its
+// trials is queued, leased or running.
+//
+// Two runners finishing an experiment's last two trials at once must not
+// both decide "the other one is still running". So the experiment row is
+// locked first, and the check runs as a separate statement after the lock
+// is granted: under READ COMMITTED that statement sees whatever the lock's
+// previous holder committed.
+func FinishExperimentIfDone(ctx context.Context, q db.DBTX, experimentID uuid.UUID, now time.Time) error {
+	var status string
+	err := q.QueryRow(ctx, `SELECT status FROM experiments WHERE id = $1 FOR UPDATE`, experimentID).Scan(&status)
+	if err != nil {
+		return fmt.Errorf("lock experiment %s: %w", experimentID, err)
+	}
+	if status != "queued" && status != "running" {
+		return nil
+	}
+	_, err = q.Exec(ctx, `UPDATE experiments SET status = 'finished', finished_at = $2
+		WHERE id = $1 AND status IN ('queued', 'running')
+		AND NOT EXISTS (SELECT 1 FROM trials WHERE experiment_id = $1 AND status IN ('queued', 'leased', 'running'))`,
+		experimentID, now)
+	if err != nil {
+		return fmt.Errorf("finish experiment %s: %w", experimentID, err)
+	}
+	return nil
 }
 
 // ReapExpired requeues trials whose lease expired, and fails them (infra)
