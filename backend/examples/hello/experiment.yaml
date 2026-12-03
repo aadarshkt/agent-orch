@@ -2,7 +2,7 @@
 # It exercises every piece of the platform (expansion, leases, sandbox,
 # graders, artifacts) without spending a cent.
 #
-#   PYTHONPATH=. python -m src.cli validate examples/hello/experiment.yaml
+#   go run ./cmd/orch validate examples/hello/experiment.yaml   (from backend/)
 version: 1
 name: hello
 description: Smoke test for the platform itself.

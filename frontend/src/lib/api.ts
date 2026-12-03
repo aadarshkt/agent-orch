@@ -1,4 +1,4 @@
-/* Typed client for the backend API. The shapes mirror backend/src/api/schemas.py. */
+/* Typed client for the backend API. The shapes mirror backend/internal/api/schemas.go. */
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8010';
 

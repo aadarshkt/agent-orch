@@ -29,3 +29,5 @@ infra/*.tfstate
 infra/*.tfstate.*
 infra/*.tfvars
 infra/crash.log
+# Go build output (dev.sh builds the backend binaries here)
+backend/bin/

@@ -26,7 +26,7 @@ their interfaces and spec tests, and are built step by step; see
 orch CLI / web UI
       |
       v
-API (FastAPI) ---- Postgres: tenants, experiments, trials, grades, traces
+API (Go) -------- Postgres: tenants, experiments, trials, grades, traces
       ^                     ^
       | leases              | LlmCall records
       |                     |
@@ -36,49 +36,58 @@ Runners (N hosts) ----> sandboxes (Docker, gVisor) ----> LLM gateway ----> provi
 | Concept | What it is |
 |---|---|
 | Task | A prompt, an optional repo at a ref, and a `check` command |
-| Runtime | A black-box agent harness image that follows the [harness contract](backend/src/runner/contract.py) |
+| Runtime | A black-box agent harness image that follows the [harness contract](backend/internal/runner/contract.go) |
 | Agent | A runtime plus the models to try it with |
 | Experiment | Tasks x agents x models x seeds, with a budget and limits |
 | Trial | One sandboxed run of one combination; leased by a runner, graded, traced |
 
 ## Layout
 
+The backend is Go: one module in `backend/`, four binaries in `cmd/`, and
+the packages they share in `internal/`.
+
 ```text
 backend/
-  src/config/       experiment file format and loader
-  src/db/           schema (SQLAlchemy) and migrations (Alembic)
-  src/tenancy/      API keys, secrets, auth, quotas
-  src/experiments/  expansion into trials, submission
-  src/runner/       harness contract, leases, the runner process
-  src/sandbox/      hardened Docker sandbox
-  src/gateway/      LLM gateway and pricing
-  src/telemetry/    trace sink (events, model calls)
-  src/graders/      graders (command, more later)
-  src/api/          HTTP API
-  src/cli/          the `orch` command
-  docker/           example agent harness images
-  examples/         runnable example experiments
-  tests/            tests; tests/spec/ holds specs for unbuilt pieces
-frontend/           Next.js UI: experiments, results matrix, trials, fleet
-deploy/, infra/     single-host deployment and its AWS provisioning
+  cmd/api/                   the HTTP API
+  cmd/gateway/               the LLM gateway
+  cmd/runner/                the runner (one per host)
+  cmd/orch/                  the `orch` command
+  internal/config/           experiment file format and loader
+  internal/db/               schema (SQL migrations, goose) and row types
+  internal/tenancy/          API keys, secrets, auth, quotas
+  internal/experiments/      expansion into trials, submission
+  internal/runner/           harness contract, leases, the runner loop
+  internal/sandbox/          hardened Docker sandbox
+  internal/gateway/          LLM gateway and pricing
+  internal/telemetry/        trace sink (events, model calls)
+  internal/graders/          graders (command, more later)
+  internal/api/              HTTP routes and response shapes
+  internal/gitfetch/         task repos checked out at a ref
+  internal/storage/          artifact store (local disk or S3)
+  spec/                      specs for the pieces still to build
+  docker/                    example agent harness images
+  examples/                  runnable example experiments
+frontend/                    Next.js UI: experiments, results matrix, trials, fleet
+deploy/, infra/              single-host deployment and its AWS provisioning
 ```
 
 ## Run it locally
 
-Requirements: Docker, Python 3.10+, Node.js 18+.
+Requirements: Docker, Go 1.26+, Node.js 18+.
 
 ```bash
 ./dev.sh
 ```
 
-That starts Postgres (port 5433), applies migrations, and runs the API
-(8010), the LLM gateway (8020), a runner, and the frontend (3001).
+That starts Postgres (port 5433), builds the backend into `backend/bin`,
+applies migrations, and runs the API (8010), the LLM gateway (8020), a
+runner, and the frontend (3001).
 
 Validate an experiment file (works today):
 
 ```bash
 cd backend
-PYTHONPATH=. venv/bin/python -m src.cli validate examples/hello/experiment.yaml
+go run ./cmd/orch validate examples/hello/experiment.yaml
 # hello: 2 tasks x 2 agent/model variants x 2 seeds = 8 trials
 ```
 
@@ -86,10 +95,10 @@ PYTHONPATH=. venv/bin/python -m src.cli validate examples/hello/experiment.yaml
 
 ```bash
 cd backend
-venv/bin/pip install -r requirements-dev.txt
-venv/bin/python -m pytest
+go test ./...
 ```
 
-Spec tests for unbuilt pieces report as `xfail`. When you build a piece and
-its specs pass, pytest fails on purpose (strict xfail) until you delete the
-`xfail` marker, so the remaining work is always the list of xfails.
+Specs for unbuilt pieces live in `backend/spec/` and report as SKIP with the
+build step that makes them pass; `go test ./spec/ -v` lists them. Once a
+piece is built, its specs run for real. The Postgres specs need
+`TEST_DATABASE_URL` (see `backend/internal/db/dbtest`); without it they skip.

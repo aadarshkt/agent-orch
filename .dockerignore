@@ -8,8 +8,7 @@ ecochargeapp-feature-vw-poc
 **/__pycache__
 **/*.py[cod]
 **/.pytest_cache
-**/.mypy_cache
-**/.ruff_cache
+backend/bin
 **/node_modules
 **/.next
 

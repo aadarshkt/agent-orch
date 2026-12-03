@@ -5,7 +5,7 @@ Provisions a single EC2 host that runs the whole backend stack in Docker:
 ```
 Internet ──HTTPS──> Caddy (Let's Encrypt, SSE pass-through)
                        │
-                       └─> backend (FastAPI/LangGraph, 1 uvicorn worker)
+                       └─> backend (Go API: `api` binary)
                              │        │
                              │        └─> postgres:16        (data volume)
                              └─ /var/run/docker.sock ──> ephemeral CLI-agent
@@ -193,8 +193,8 @@ workspaces are gone. Back up first if you care:
   root on the VM.
 - **Single instance, no HA.** Downtime during instance replacement; agents run on the app
   host, so a heavy run competes with the API and Postgres.
-- **No schema migrations.** The app uses `create_all` only, so changes to existing tables
-  will not apply on restart.
+- **No automatic schema migrations.** Nothing runs them on deploy yet; apply them with
+  `docker compose --env-file /mnt/data/agent-orch/backend.env exec backend orch admin migrate`.
 - **Workspaces are not off-box durable.** They live on the EBS volume; nothing is pushed
   to S3, and the frontend cannot browse artifacts.
 - **`beacon` / `claude-cli` / `python-agent` runtimes** reference `ghcr.io/eco/*` images

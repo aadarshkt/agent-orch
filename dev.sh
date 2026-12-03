@@ -5,10 +5,10 @@
 # What this does:
 #   1. Ensures PostgreSQL is running (via Docker on port 5433)
 #   2. Waits for Postgres to be healthy
-#   3. Installs Python dependencies (venv)
-#   4. Applies database migrations (alembic upgrade head)
-#   5. Starts the FastAPI API (uvicorn)
-#   6. Starts the LLM gateway (uvicorn) and the trial runner
+#   3. Builds the Go backend binaries into backend/bin
+#   4. Applies database migrations (orch admin migrate)
+#   5. Starts the API
+#   6. Starts the LLM gateway and the trial runner
 #   7. Installs Node dependencies and starts the Next.js frontend
 #
 # Usage:
@@ -17,7 +17,7 @@
 #
 # Requirements:
 #   - Docker (for Postgres)            OR  a local Postgres on port 5433
-#   - Python 3.10+
+#   - Go 1.26+
 #   - Node.js 18+
 # =============================================================================
 
@@ -153,27 +153,20 @@ wait_for_postgres() {
 }
 
 # =============================================================================
-# 2. Python venv + dependencies
+# 2. Go backend binaries
 # =============================================================================
-setup_python() {
-  log "Setting up Python environment…"
+build_backend() {
+  log "Building the Go backend…"
 
-  cd "$BACKEND_DIR"
-
-  if [[ ! -d "venv" ]]; then
-    log "Creating virtual environment…"
-    python3 -m venv venv
+  if ! command -v go &>/dev/null; then
+    err "Go is not installed! Install Go 1.26+ (https://go.dev/dl/)."
+    exit 1
   fi
 
-  # shellcheck source=/dev/null
-  source venv/bin/activate
-
-  log "Installing Python dependencies…"
-  pip install --quiet --upgrade pip
-  pip install --quiet -r requirements.txt
-
-  ok "Python dependencies installed."
-  deactivate || true
+  cd "$BACKEND_DIR"
+  # api, gateway, runner and the orch CLI, all into backend/bin.
+  go build -o bin/ ./cmd/...
+  ok "Backend built into backend/bin."
 }
 
 # =============================================================================
@@ -182,36 +175,28 @@ setup_python() {
 run_migrations() {
   log "Applying database migrations…"
   cd "$BACKEND_DIR"
-  PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.db.migrate
-  ok "Database schema is at head."
-}
 
-# =============================================================================
-# 4. FastAPI backend
-# =============================================================================
-start_backend() {
-  log "Starting FastAPI backend on http://localhost:${BACKEND_PORT} …"
-
-  cd "$BACKEND_DIR"
-
-  # Ensure .env exists
+  # Ensure .env exists (the binaries read it from backend/).
   if [[ ! -f ".env" ]]; then
     cp .env.example .env
     warn "Created .env from .env.example — edit it if needed."
   fi
 
-  source venv/bin/activate
+  ./bin/orch admin migrate
+  ok "Database schema is at the latest migration."
+}
 
-  # PYTHONPATH so 'src.*' imports resolve from backend/
-  PYTHONPATH="$BACKEND_DIR" uvicorn src.api.main:app \
-    --host 0.0.0.0 \
-    --port "$BACKEND_PORT" \
-    --reload \
-    --reload-dir "$BACKEND_DIR/src" &
+# =============================================================================
+# 4. API
+# =============================================================================
+start_backend() {
+  log "Starting the API on http://localhost:${BACKEND_PORT} …"
+  cd "$BACKEND_DIR"
+  # No hot reload: after changing Go code, stop dev.sh and run it again
+  # (the build step above is incremental, so a rerun is quick).
+  ./bin/api -addr ":${BACKEND_PORT}" &
   BACKEND_PID=$!
-
-  deactivate || true
-  ok "Backend started (PID $BACKEND_PID)."
+  ok "API started (PID $BACKEND_PID)."
 }
 
 # =============================================================================
@@ -220,8 +205,7 @@ start_backend() {
 start_gateway() {
   log "Starting LLM gateway on http://localhost:${GATEWAY_PORT} …"
   cd "$BACKEND_DIR"
-  PYTHONPATH="$BACKEND_DIR" ./venv/bin/uvicorn src.gateway.app:app \
-    --host 0.0.0.0 --port "$GATEWAY_PORT" --reload --reload-dir "$BACKEND_DIR/src" &
+  ./bin/gateway -addr ":${GATEWAY_PORT}" &
   GATEWAY_PID=$!
   ok "Gateway started (PID $GATEWAY_PID)."
 }
@@ -231,7 +215,7 @@ start_runner() {
   cd "$BACKEND_DIR"
   # Until the runner is built it prints which milestone builds it and exits.
   GATEWAY_URL="http://host.docker.internal:${GATEWAY_PORT}" \
-    PYTHONPATH="$BACKEND_DIR" ./venv/bin/python -m src.runner &
+    ./bin/runner &
   RUNNER_PID=$!
   ok "Runner started (PID $RUNNER_PID)."
 }
@@ -299,7 +283,7 @@ main() {
   stop_existing_services
   start_postgres
   wait_for_postgres
-  setup_python
+  build_backend
   run_migrations
   start_backend
   start_gateway
@@ -310,7 +294,6 @@ main() {
   echo ""
   echo -e "${GREEN}${BOLD}All services are up!${NC}"
   echo -e "  ${CYAN}API${NC}       http://localhost:${BACKEND_PORT}"
-  echo -e "  ${CYAN}API Docs${NC}  http://localhost:${BACKEND_PORT}/docs"
   echo -e "  ${CYAN}Gateway${NC}   http://localhost:${GATEWAY_PORT}"
   echo -e "  ${CYAN}Frontend${NC}  http://localhost:${FRONTEND_PORT}"
   echo ""
