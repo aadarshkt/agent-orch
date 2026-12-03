@@ -8,6 +8,8 @@
 //	orch compare <experiment-a> <experiment-b>
 //	orch admin migrate
 //	orch admin bootstrap <tenant-slug> <email>
+//	orch admin set-secret <tenant-slug> <NAME> < value
+//	orch admin set-limits <tenant-slug> --monthly-budget 50 --max-concurrent 20
 //
 // It talks to the API at ORCH_API_URL with ORCH_API_KEY; admin commands talk
 // to the database (DATABASE_URL) directly. From backend/: `go run ./cmd/orch
@@ -316,6 +318,7 @@ func adminCmd() *cobra.Command {
 		Use:   "admin",
 		Short: "Operator commands that talk to the database directly",
 	}
+	admin.AddCommand(setSecretCmd(), setLimitsCmd())
 	admin.AddCommand(
 		&cobra.Command{
 			Use:   "migrate",

@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,14 @@ import (
 // Fresh returns a pool on an empty, migrated schema, or skips the test when
 // TEST_DATABASE_URL is unset.
 func Fresh(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	return FreshWith(t, nil)
+}
+
+// FreshWith is Fresh with the pool's configuration adjusted first (e.g.
+// tenancy.ConfigureRLS). A second pool on the same schema comes from
+// OpenAgain.
+func FreshWith(t testing.TB, configure func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
 	base := os.Getenv("TEST_DATABASE_URL")
 	if base == "" {
@@ -58,12 +67,31 @@ func Fresh(t testing.TB) *pgxpool.Pool {
 	if err := db.Migrate(ctx, scoped); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	pool, err := db.Open(ctx, scoped)
+	pool, err := db.OpenWith(ctx, scoped, configure)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	urls.Store(pool, scoped)
 	return pool
+}
+
+var urls sync.Map // *pgxpool.Pool -> its schema-scoped URL
+
+// OpenAgain opens another pool on the schema of a pool from Fresh, with its
+// own configuration.
+func OpenAgain(t testing.TB, pool *pgxpool.Pool, configure func(*pgxpool.Config)) *pgxpool.Pool {
+	t.Helper()
+	url, ok := urls.Load(pool)
+	if !ok {
+		t.Fatal("OpenAgain needs a pool from dbtest.Fresh")
+	}
+	other, err := db.OpenWith(context.Background(), url.(string), configure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.Close)
+	return other
 }
 
 // withSearchPath adds search_path to a postgres:// URL; pgx sends unknown

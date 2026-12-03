@@ -38,7 +38,9 @@ func run(ctx context.Context, addr string) error {
 	if err := tenancy.RequirePepper(); err != nil {
 		return err
 	}
-	pool, err := db.Open(ctx, db.URL())
+	// Tenant-scoped requests run as the orch_tenant role under row-level
+	// security (migration 00003); see tenancy.ConfigureRLS.
+	pool, err := db.OpenWith(ctx, db.URL(), tenancy.ConfigureRLS)
 	if err != nil {
 		return err
 	}

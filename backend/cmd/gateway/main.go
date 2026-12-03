@@ -3,14 +3,17 @@
 //	go run ./cmd/gateway -addr :8020
 //
 // Settings come from the environment: DATABASE_URL, API_KEY_PEPPER,
-// PRICING_FILE (optional), and until tenant secrets exist the provider keys
-// ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY.
+// SECRETS_MASTER_KEY (decrypts each tenant's provider keys), PRICING_FILE
+// (optional), and GATEWAY_ENV_PROVIDER_KEYS=1 to let tenants without keys
+// of their own use ANTHROPIC_API_KEY, OPENAI_API_KEY and OPENROUTER_API_KEY
+// from this environment (single-tenant development only).
 package main
 
 import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -47,6 +50,10 @@ func run(ctx context.Context, addr string) error {
 	if err := gateway.LoadPricesFromEnv(); err != nil {
 		return err
 	}
+	box, err := tenancy.SecretBoxFromEnv()
+	if err != nil {
+		return err
+	}
 	pool, err := db.Open(ctx, db.URL())
 	if err != nil {
 		return err
@@ -58,7 +65,11 @@ func run(ctx context.Context, addr string) error {
 	sinkDone := make(chan struct{})
 	go func() { sink.Run(sinkCtx); close(sinkDone) }()
 
-	resolver := &gateway.DBResolver{DB: pool, ProviderKeys: gateway.EnvProviderKeys}
+	fallback := os.Getenv("GATEWAY_ENV_PROVIDER_KEYS") == "1"
+	if fallback {
+		slog.Warn("GATEWAY_ENV_PROVIDER_KEYS=1: tenants without their own provider keys use the gateway's; never on a shared deployment")
+	}
+	resolver := &gateway.DBResolver{DB: pool, ProviderKeys: gateway.TenantProviderKeys(pool, box, fallback)}
 	// No overall client timeout: a streamed answer can legitimately run for
 	// many minutes. Each request is bounded by its client's context.
 	upstream := &http.Client{Transport: &http.Transport{

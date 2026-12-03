@@ -39,6 +39,7 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
 	"github.com/aadarshkt/agent-orch/backend/internal/storage"
 	"github.com/aadarshkt/agent-orch/backend/internal/telemetry"
+	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
 
 type Config struct {
@@ -96,7 +97,8 @@ type Runner struct {
 	DB        *pgxpool.Pool
 	Provider  sandbox.Provider
 	Sink      telemetry.Sink
-	Artifacts storage.Store // nil: out/ files are not kept
+	Artifacts storage.Store      // nil: out/ files are not kept
+	Secrets   *tenancy.SecretBox // nil: runtimes that need tenant secrets fail
 
 	mu      sync.Mutex
 	running map[uuid.UUID]context.CancelCauseFunc // trial id -> stops its goroutine

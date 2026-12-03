@@ -94,5 +94,10 @@ func run(ctx context.Context) error {
 
 	r := runner.New(cfg, pool, sandbox.NewDockerProvider(), sink)
 	r.Artifacts = artifacts
+	if os.Getenv(tenancy.MasterKeyEnv) != "" {
+		if r.Secrets, err = tenancy.SecretBoxFromEnv(); err != nil {
+			return err
+		}
+	}
 	return r.Run(ctx)
 }

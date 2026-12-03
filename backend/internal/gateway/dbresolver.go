@@ -34,6 +34,40 @@ func EnvProviderKeys(context.Context, uuid.UUID) (map[string]string, error) {
 	return keys, nil
 }
 
+// TenantProviderKeys is the production ProviderKeySource: each tenant's
+// own provider keys, stored encrypted as tenant secrets under the names in
+// ProviderKeyNames (`orch admin set-secret <tenant> OPENROUTER_API_KEY`).
+// With fallback set, a provider the tenant has no key for uses the
+// gateway's environment instead (EnvProviderKeys): a convenience for a
+// single-tenant laptop, never for a shared deployment.
+func TenantProviderKeys(pool *pgxpool.Pool, box *tenancy.SecretBox, fallback bool) ProviderKeySource {
+	names := make([]string, 0, len(ProviderKeyNames))
+	for _, name := range ProviderKeyNames {
+		names = append(names, name)
+	}
+	return func(ctx context.Context, tenantID uuid.UUID) (map[string]string, error) {
+		secrets, err := tenancy.GetSecrets(ctx, pool, box, tenantID, names)
+		if err != nil {
+			return nil, err
+		}
+		keys := map[string]string{}
+		for provider, name := range ProviderKeyNames {
+			if v := secrets[name]; v != "" {
+				keys[provider] = v
+			}
+		}
+		if fallback {
+			env, _ := EnvProviderKeys(ctx, tenantID)
+			for provider, v := range env {
+				if keys[provider] == "" {
+					keys[provider] = v
+				}
+			}
+		}
+		return keys, nil
+	}
+}
+
 // ProviderKeyNames are the secret (and env) names of each provider's key.
 var ProviderKeyNames = map[string]string{
 	"anthropic":  "ANTHROPIC_API_KEY",

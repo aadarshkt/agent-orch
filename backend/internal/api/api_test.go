@@ -24,7 +24,9 @@ type apiWorld struct {
 func newAPIWorld(t *testing.T) *apiWorld {
 	t.Setenv(tenancy.PepperEnv, "test")
 	pool := dbtest.Fresh(t)
-	return &apiWorld{t, pool, New(pool)}
+	// The API runs under row-level security, as in production; the test's
+	// own pool (fixtures, checks) is the owner and sees everything.
+	return &apiWorld{t, pool, New(dbtest.OpenAgain(t, pool, tenancy.ConfigureRLS))}
 }
 
 func (w *apiWorld) key(slug, role string) string {

@@ -17,13 +17,6 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
 
-// trialColumns are the columns Submit fills; the rest take their defaults
-// (status 'queued', attempts 0, ...).
-var trialColumns = []string{
-	"tenant_id", "experiment_id", "task_id", "agent_name", "runtime_name",
-	"model", "seed", "fingerprint", "plan", "max_attempts", "queued_at",
-}
-
 // Submit stores the experiment, its task set and every trial, all in tx.
 // BUILD_GUIDE step 2.
 //
@@ -31,9 +24,11 @@ var trialColumns = []string{
 // TaskSet by content hash (same tasks -> same set, so results compare);
 // Expand; CheckCanSubmit; insert the trials as queued.
 //
-// The trials go in with COPY (tx.CopyFrom), which streams rows in one round
-// trip instead of parsing a 100k-row INSERT. Each trial's queued_at is
-// staggered by a microsecond in plan order, so the claim order
+// The trials go in with one INSERT ... SELECT FROM unnest(arrays), one array
+// per column: a single statement and round trip however many trials there
+// are. (COPY would be faster still, but Postgres refuses COPY FROM into a
+// table under row-level security, which the API runs with.) Each trial's
+// queued_at is staggered by a microsecond in plan order, so the claim order
 // (priority, queued_at) follows the expansion order.
 func Submit(ctx context.Context, tx pgx.Tx, p tenancy.Principal, spec *config.ExperimentSpec, tasks []config.TaskSpec) (db.Experiment, error) {
 	if len(tasks) == 0 {
@@ -90,23 +85,50 @@ func Submit(ctx context.Context, tx pgx.Tx, p tenancy.Principal, spec *config.Ex
 	for _, t := range tasks {
 		byID[t.ID] = t
 	}
-	base := time.Now().UTC()
-	trialRows := make([][]any, len(plans))
-	for i, plan := range plans {
-		planJSON, err := json.Marshal(plan)
-		if err != nil {
-			return db.Experiment{}, err
-		}
-		trialRows[i] = []any{
-			p.TenantID, exp.ID, taskIDs[plan.TaskID], plan.AgentName, plan.Runtime.Name,
-			plan.Model, plan.Seed, Fingerprint(plan, byID[plan.TaskID]), json.RawMessage(planJSON),
-			spec.Limits.MaxAttempts, base.Add(time.Duration(i) * time.Microsecond),
-		}
-	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"trials"}, trialColumns, pgx.CopyFromRows(trialRows)); err != nil {
+	if err := insertTrials(ctx, tx, p, exp.ID, spec.Limits.MaxAttempts, plans, byID, taskIDs); err != nil {
 		return db.Experiment{}, fmt.Errorf("insert trials: %w", err)
 	}
 	return exp, nil
+}
+
+// insertTrials bulk-inserts the plans as queued trials; the other columns
+// take their defaults (status 'queued', attempts 0, ...).
+func insertTrials(ctx context.Context, tx pgx.Tx, p tenancy.Principal, experimentID uuid.UUID, maxAttempts int,
+	plans []TrialPlan, tasks map[string]config.TaskSpec, taskIDs map[string]uuid.UUID) error {
+	n := len(plans)
+	var (
+		taskCol        = make([]uuid.UUID, n)
+		agentCol       = make([]string, n)
+		runtimeCol     = make([]string, n)
+		modelCol       = make([]string, n)
+		seedCol        = make([]int32, n)
+		fingerprintCol = make([]string, n)
+		planCol        = make([]string, n)
+		queuedCol      = make([]time.Time, n)
+	)
+	base := time.Now().UTC()
+	for i, plan := range plans {
+		planJSON, err := json.Marshal(plan)
+		if err != nil {
+			return err
+		}
+		taskCol[i] = taskIDs[plan.TaskID]
+		agentCol[i] = plan.AgentName
+		runtimeCol[i] = plan.Runtime.Name
+		modelCol[i] = plan.Model
+		seedCol[i] = int32(plan.Seed)
+		fingerprintCol[i] = Fingerprint(plan, tasks[plan.TaskID])
+		planCol[i] = string(planJSON)
+		queuedCol[i] = base.Add(time.Duration(i) * time.Microsecond)
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO trials (tenant_id, experiment_id, max_attempts,
+			task_id, agent_name, runtime_name, model, seed, fingerprint, plan, queued_at)
+		SELECT $1, $2, $3, t.task_id, t.agent_name, t.runtime_name, t.model, t.seed, t.fingerprint, t.plan::jsonb, t.queued_at
+		FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::int[], $9::text[], $10::text[], $11::timestamptz[])
+			AS t(task_id, agent_name, runtime_name, model, seed, fingerprint, plan, queued_at)`,
+		p.TenantID, experimentID, maxAttempts,
+		taskCol, agentCol, runtimeCol, modelCol, seedCol, fingerprintCol, planCol, queuedCol)
+	return err
 }
 
 // upsertRuntimes saves the spec's inline runtimes as the tenant's, so a

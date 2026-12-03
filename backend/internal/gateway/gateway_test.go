@@ -157,3 +157,27 @@ func TestDBResolver(t *testing.T) {
 		t.Fatal("a key must die with its trial")
 	}
 }
+
+func TestTenantProviderKeysAndTheDevFallback(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	ctx := context.Background()
+	box, _ := tenancy.NewSecretBox(make([]byte, 32))
+	var a, b uuid.UUID
+	_ = pool.QueryRow(ctx, `INSERT INTO tenants (slug, name) VALUES ('a', 'a') RETURNING id`).Scan(&a)
+	_ = pool.QueryRow(ctx, `INSERT INTO tenants (slug, name) VALUES ('b', 'b') RETURNING id`).Scan(&b)
+	if err := tenancy.PutSecret(ctx, pool, box, a, "ANTHROPIC_API_KEY", "sk-ant-a"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-env")
+
+	keys, err := TenantProviderKeys(pool, box, false)(ctx, a)
+	if err != nil || keys["anthropic"] != "sk-ant-a" || keys["openrouter"] != "" {
+		t.Fatalf("a without fallback: %v %v", keys, err)
+	}
+	if keys, _ := TenantProviderKeys(pool, box, false)(ctx, b); keys["anthropic"] != "" {
+		t.Fatal("tenant b must never get tenant a's key")
+	}
+	if keys, _ := TenantProviderKeys(pool, box, true)(ctx, b); keys["openrouter"] != "sk-or-env" || keys["anthropic"] != "" {
+		t.Fatalf("b with fallback: %v", keys)
+	}
+}

@@ -667,7 +667,21 @@ func writeEnvFile(path string, env map[string]string) error {
 	return os.Chmod(path, 0o600) // WriteFile keeps an existing file's mode
 }
 
-// tenantSecrets is filled in by BUILD_GUIDE step 13.
+// tenantSecrets decrypts the named tenant secrets a runtime asks for. A
+// missing one is an error: the harness would fail in a confusing way
+// without it.
 func (r *Runner) tenantSecrets(ctx context.Context, tenantID uuid.UUID, names []string) (map[string]string, error) {
-	return nil, errors.New("runtime secrets need tenant secret storage (BUILD_GUIDE step 13)")
+	if r.Secrets == nil {
+		return nil, errors.New("this runtime needs tenant secrets but the runner has no SECRETS_MASTER_KEY")
+	}
+	got, err := tenancy.GetSecrets(ctx, r.DB, r.Secrets, tenantID, names)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if _, ok := got[name]; !ok {
+			return nil, fmt.Errorf("the runtime needs secret %q, which this tenant hasn't set (orch admin set-secret)", name)
+		}
+	}
+	return got, nil
 }
