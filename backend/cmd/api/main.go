@@ -17,6 +17,7 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/api"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/serve"
+	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
 
 func main() {
@@ -34,6 +35,9 @@ func main() {
 }
 
 func run(ctx context.Context, addr string) error {
+	if err := tenancy.RequirePepper(); err != nil {
+		return err
+	}
 	pool, err := db.Open(ctx, db.URL())
 	if err != nil {
 		return err

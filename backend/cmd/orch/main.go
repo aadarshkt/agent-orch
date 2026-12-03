@@ -24,14 +24,18 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
+	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
@@ -210,9 +214,65 @@ func adminCmd() *cobra.Command {
 				"API key, then print the plaintext key once.",
 			Args: cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return todo.Step(1)
+				return bootstrap(cmd, args[0], args[1])
 			},
 		},
 	)
 	return admin
 }
+
+// bootstrap creates a tenant, its owner and a first API key in one
+// transaction, and prints the plaintext key once.
+func bootstrap(cmd *cobra.Command, slug, email string) error {
+	if err := tenancy.RequirePepper(); err != nil {
+		return err
+	}
+	if !slugRE.MatchString(slug) {
+		return fmt.Errorf("tenant slug %q: use 1-64 chars of [a-z0-9-], starting with a letter or digit", slug)
+	}
+	if !strings.Contains(email, "@") {
+		return fmt.Errorf("%q is not an email address", email)
+	}
+	ctx := cmd.Context()
+	pool, err := db.Open(ctx, db.URL())
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	key := tenancy.GenerateKey("ak")
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		var tenantID, userID uuid.UUID
+		err := tx.QueryRow(ctx, `INSERT INTO tenants (slug, name) VALUES ($1, $1)
+			ON CONFLICT (slug) DO NOTHING RETURNING id`, slug).Scan(&tenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("tenant %q already exists", slug)
+		}
+		if err != nil {
+			return err
+		}
+		// The user may already belong to another tenant.
+		err = tx.QueryRow(ctx, `INSERT INTO users (email) VALUES ($1)
+			ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`, email).Scan(&userID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role)
+			VALUES ($1, $2, 'owner')`, tenantID, userID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO api_keys (tenant_id, user_id, name, prefix, key_hash, role)
+			VALUES ($1, $2, 'bootstrap', $3, $4, 'owner')`, tenantID, userID, key.Prefix, key.KeyHash)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "created tenant %q with owner %s\n\n", slug, email)
+	fmt.Fprintf(out, "API key (shown once, store it now):\n\n  %s\n\n", key.Plaintext)
+	fmt.Fprintf(out, "  export ORCH_API_KEY=%s\n", key.Plaintext)
+	return nil
+}
+
+var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
