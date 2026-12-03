@@ -155,6 +155,9 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 	if spec.Sandbox.OCIRuntime != nil {
 		opts.OCIRuntime = *spec.Sandbox.OCIRuntime
 	}
+	if r.Config.OCIRuntime != "" {
+		opts.OCIRuntime = r.Config.OCIRuntime
+	}
 	// Create wipes the workspace, so it comes before staging.
 	sb, err := r.Provider.Create(opts)
 	if err != nil {

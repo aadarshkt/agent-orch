@@ -282,3 +282,13 @@ func TestEnvFileRefusesNewlines(t *testing.T) {
 		t.Fatalf("mode %v", info.Mode().Perm())
 	}
 }
+
+func TestTheRunnersOCIRuntimeWins(t *testing.T) {
+	f := setup(t, &fakeProvider{})
+	f.runner.Config.OCIRuntime = "runsc"
+	trial := f.claimOne(t)
+	_ = f.runner.RunTrial(context.Background(), trial)
+	if got := f.prov.opts[0].OCIRuntime; got != "runsc" {
+		t.Fatalf("runtime %q, want the runner's runsc", got)
+	}
+}

@@ -5,7 +5,7 @@
 //
 // Settings come from the environment: RUNNER_CAPACITY, RUNNER_ID,
 // WORKSPACE_ROOT, GATEWAY_URL, GATEWAY_NETWORK, GIT_CACHE_ROOT,
-// KEEP_WORKSPACES=1, DATABASE_URL, API_KEY_PEPPER, and S3_BUCKET for
+// KEEP_WORKSPACES=1, SANDBOX_OCI_RUNTIME (e.g. runsc), DATABASE_URL, API_KEY_PEPPER, and S3_BUCKET for
 // artifacts.
 package main
 
@@ -64,6 +64,7 @@ func run(ctx context.Context) error {
 	cfg.GatewayNetwork = os.Getenv("GATEWAY_NETWORK")
 	cfg.GitCacheRoot = os.Getenv("GIT_CACHE_ROOT")
 	cfg.KeepWorkspaces = os.Getenv("KEEP_WORKSPACES") == "1"
+	cfg.OCIRuntime = os.Getenv("SANDBOX_OCI_RUNTIME")
 	if v := os.Getenv("RUNNER_ID"); v != "" {
 		cfg.RunnerID = v
 	}

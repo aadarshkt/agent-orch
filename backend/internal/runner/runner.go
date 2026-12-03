@@ -64,6 +64,11 @@ type Config struct {
 	// DrainTimeout is how long a stopping runner lets running trials
 	// finish before cancelling them.
 	DrainTimeout time.Duration
+	// OCIRuntime, when set, is the container runtime for every trial on
+	// this runner (e.g. "runsc" for gVisor), whatever the experiment asks
+	// for: on a host that runs several tenants' code, the operator decides
+	// the isolation, not the tenant.
+	OCIRuntime string
 	// Lease is how long a claim or renewal holds a trial; renewals happen
 	// every Lease/3.
 	Lease   time.Duration
