@@ -14,7 +14,6 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/experiments"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
-	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
 // listLimit bounds GET /experiments; pagination can come when someone has
@@ -109,7 +108,29 @@ func (s *Server) getExperiment(w http.ResponseWriter, r *http.Request, p tenancy
 
 // POST /experiments/{id}/cancel -> 202. See experiments.Cancel.
 func (s *Server) cancelExperiment(w http.ResponseWriter, r *http.Request, p tenancy.Principal) error {
-	return todo.Step(11)
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
+		return experiments.Cancel(r.Context(), tx, p, id)
+	})
+	if errors.Is(err, experiments.ErrNotFound) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	exp, err := s.experimentFor(r.Context(), p, r)
+	if err != nil {
+		return err
+	}
+	outs, err := s.experimentOuts(r.Context(), []db.Experiment{exp})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusAccepted, outs[0])
+	return nil
 }
 
 // experimentFor loads the {id} experiment if it is the caller's tenant's.

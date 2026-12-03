@@ -21,7 +21,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
-	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
 // LeaseDuration is how long a claim or renewal holds a trial.
@@ -41,19 +40,66 @@ func Claim(ctx context.Context, q db.DBTX, runnerID string, limit int, now time.
 	if limit <= 0 {
 		return nil, nil
 	}
-	// FOR UPDATE SKIP LOCKED: rows another runner's claim has locked are
-	// skipped instead of waited on, so concurrent claims each get different
-	// trials without queueing behind one another.
-	rows, err := q.Query(ctx, `UPDATE trials
+	// 1. Lock every tenant that has queued work, in id order (so two
+	// claims can't deadlock). Claims for the same tenant now take turns,
+	// which makes the concurrency cap exact: the count below can't be
+	// raced by another runner's claim. This serializes claims per tenant;
+	// the lease benchmark (step 15) says whether that ever matters.
+	rows, err := q.Query(ctx, `SELECT id FROM tenants
+		WHERE id IN (SELECT DISTINCT tenant_id FROM trials WHERE status = 'queued')
+		ORDER BY id FOR UPDATE`)
+	if err != nil {
+		return nil, fmt.Errorf("claim: lock tenants: %w", err)
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("claim: lock tenants: %w", err)
+	}
+	if len(tenants) == 0 {
+		return nil, nil
+	}
+
+	// 2. A separate statement, so under READ COMMITTED it sees what the
+	// previous holder of those locks committed.
+	//
+	//   room    each tenant's max_concurrent_trials minus its leased+running
+	//   picked  the head of each tenant's queue (priority, then age), at
+	//           most min(room, limit) rows per tenant read through
+	//           ix_trials_tenant_queue, ranked within the tenant; then
+	//           ordered by that rank across tenants, so the first trial of
+	//           every tenant comes before the second of any: a tenant with
+	//           100k queued can't starve one with a single trial.
+	//
+	// SKIP LOCKED still guards the rows themselves.
+	rows, err = q.Query(ctx, `
+		WITH room AS (
+			SELECT t.id AS tenant_id,
+				t.max_concurrent_trials - (SELECT count(*) FROM trials a
+					WHERE a.tenant_id = t.id AND a.status IN ('leased', 'running')) AS room
+			FROM tenants t WHERE t.id = ANY($4)
+		),
+		picked AS (
+			SELECT x.id FROM room r
+			CROSS JOIN LATERAL (
+				SELECT q.id, q.priority, q.queued_at,
+					row_number() OVER (ORDER BY q.priority DESC, q.queued_at, q.id) AS rank
+				FROM trials q
+				WHERE q.tenant_id = r.tenant_id AND q.status = 'queued'
+				ORDER BY q.priority DESC, q.queued_at, q.id
+				LIMIT LEAST(r.room, $3)
+			) x
+			WHERE r.room > 0
+			ORDER BY x.rank, x.priority DESC, x.queued_at, x.id
+			LIMIT $3
+		)
+		UPDATE trials
 		SET status = 'leased', lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1
 		WHERE id IN (
 			SELECT id FROM trials
-			WHERE status = 'queued'
-			ORDER BY priority DESC, queued_at, id
-			LIMIT $3
+			WHERE id IN (SELECT id FROM picked) AND status = 'queued'
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING *`, runnerID, now.Add(lease), limit)
+		RETURNING *`, runnerID, now.Add(lease), limit, tenants)
 	if err != nil {
 		return nil, fmt.Errorf("claim: %w", err)
 	}
@@ -83,7 +129,30 @@ func sortClaimed(trials []db.Trial) {
 // Renew extends the leases runnerID still holds. It returns the ids it has
 // LOST (reaped, or cancel_requested) so the runner stops those sandboxes.
 func Renew(ctx context.Context, q db.DBTX, runnerID string, trialIDs []uuid.UUID, now time.Time, lease time.Duration) ([]uuid.UUID, error) {
-	return nil, todo.Step(11)
+	if len(trialIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, `UPDATE trials SET lease_expires_at = $3
+		WHERE id = ANY($2) AND lease_owner = $1 AND status IN ('leased', 'running') AND NOT cancel_requested
+		RETURNING id`, runnerID, trialIDs, now.Add(lease))
+	if err != nil {
+		return nil, fmt.Errorf("renew: %w", err)
+	}
+	held, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("renew: %w", err)
+	}
+	still := make(map[uuid.UUID]bool, len(held))
+	for _, id := range held {
+		still[id] = true
+	}
+	var lost []uuid.UUID
+	for _, id := range trialIDs {
+		if !still[id] {
+			lost = append(lost, id)
+		}
+	}
+	return lost, nil
 }
 
 // Complete records a final outcome, only if runnerID still holds the lease.
@@ -144,6 +213,51 @@ func FinishExperimentIfDone(ctx context.Context, q db.DBTX, experimentID uuid.UU
 // ReapExpired requeues trials whose lease expired, and fails them (infra)
 // when they are out of attempts. Safe to run from every runner at once.
 // It returns how many rows it touched.
+//
+// A trial out of attempts fails as infra (its runners kept dying, which is
+// never the model's fault); one whose experiment was cancelled becomes
+// cancelled; the rest go back to the queue. SKIP LOCKED makes concurrent
+// reapers split the work instead of waiting on each other, and every row
+// is re-checked under its lock, so none is reaped twice.
 func ReapExpired(ctx context.Context, q db.DBTX, now time.Time) (int64, error) {
-	return 0, todo.Step(11)
+	rows, err := q.Query(ctx, `
+		WITH expired AS (
+			SELECT id FROM trials
+			WHERE status IN ('leased', 'running') AND lease_expires_at < $1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE trials t SET
+			status = CASE WHEN t.cancel_requested THEN 'cancelled'
+				WHEN t.attempts >= t.max_attempts THEN 'failed' ELSE 'queued' END,
+			failure_kind = CASE WHEN NOT t.cancel_requested AND t.attempts >= t.max_attempts THEN 'infra' END,
+			error = CASE WHEN t.cancel_requested THEN 'cancelled while its runner was unreachable'
+				WHEN t.attempts >= t.max_attempts THEN 'lease expired on every attempt (last runner: '
+					|| coalesce(t.lease_owner, 'unknown') || ')' END,
+			finished_at = CASE WHEN t.cancel_requested OR t.attempts >= t.max_attempts THEN $1::timestamptz END,
+			started_at = CASE WHEN t.cancel_requested OR t.attempts >= t.max_attempts THEN t.started_at END,
+			lease_owner = NULL,
+			lease_expires_at = NULL
+		FROM expired WHERE t.id = expired.id
+		RETURNING t.experiment_id, t.status`, now)
+	if err != nil {
+		return 0, fmt.Errorf("reap: %w", err)
+	}
+	type reaped struct {
+		ExperimentID uuid.UUID
+		Status       string
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reaped])
+	if err != nil {
+		return 0, fmt.Errorf("reap: %w", err)
+	}
+	finished := map[uuid.UUID]bool{}
+	for _, r := range got {
+		if r.Status != "queued" && !finished[r.ExperimentID] {
+			finished[r.ExperimentID] = true
+			if err := FinishExperimentIfDone(ctx, q, r.ExperimentID, now); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return int64(len(got)), nil
 }

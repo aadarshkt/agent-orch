@@ -159,3 +159,31 @@ func TestSubmitValidationIs422(t *testing.T) {
 		t.Fatalf("unknown runtime: %d", code)
 	}
 }
+
+func TestCancelExperiment(t *testing.T) {
+	w := newAPIWorld(t)
+	key := w.key("acme", "member")
+	var created ExperimentOut
+	w.do("POST", "/experiments", key, helloRequest, &created)
+	ctx := context.Background()
+	// One trial is running: it gets cancel_requested, the rest are cancelled now.
+	if _, err := w.pool.Exec(ctx, `UPDATE trials SET status = 'running', lease_owner = 'r1'
+		WHERE id = (SELECT id FROM trials WHERE experiment_id = $1 LIMIT 1)`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.do("POST", "/experiments/"+created.ID.String()+"/cancel", w.key("other", "member"), nil, nil); code != http.StatusNotFound {
+		t.Fatalf("another tenant cancelling: %d", code)
+	}
+	var out ExperimentOut
+	if code := w.do("POST", "/experiments/"+created.ID.String()+"/cancel", key, nil, &out); code != http.StatusAccepted {
+		t.Fatalf("cancel: %d", code)
+	}
+	if out.Status != "cancelled" || out.Counts.Cancelled != 7 || out.Counts.Running != 1 {
+		t.Fatalf("after cancel: %+v", out)
+	}
+	var flagged int
+	_ = w.pool.QueryRow(ctx, `SELECT count(*) FROM trials WHERE cancel_requested`).Scan(&flagged)
+	if flagged != 1 {
+		t.Fatalf("%d trials flagged", flagged)
+	}
+}

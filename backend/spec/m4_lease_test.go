@@ -158,7 +158,6 @@ func TestConcurrentClaimsNeverOverlap(t *testing.T) {
 }
 
 func TestTenantConcurrencyCap(t *testing.T) {
-	spectest.Pending(t, "step 11: tenant caps and fairness in Claim")
 	pool := dbtest.Fresh(t)
 	queue(t, pool, makeTenant(t, pool, "a", 3), 10, 0, now.Add(-time.Hour))
 	if got := claim(t, pool, "r1", 10, now); len(got) != 3 {
@@ -170,7 +169,6 @@ func TestTenantConcurrencyCap(t *testing.T) {
 }
 
 func TestFairAcrossTenants(t *testing.T) {
-	spectest.Pending(t, "step 11: tenant caps and fairness in Claim")
 	pool := dbtest.Fresh(t)
 	queue(t, pool, makeTenant(t, pool, "big", 50), 100, 0, now.Add(-24*time.Hour))
 	small := makeTenant(t, pool, "small", 50)

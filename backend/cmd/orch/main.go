@@ -3,6 +3,7 @@
 //	orch validate examples/hello/experiment.yaml
 //	orch run examples/hello/experiment.yaml
 //	orch status <experiment-id>
+//	orch cancel <experiment-id>
 //	orch logs <trial-id>
 //	orch compare <experiment-a> <experiment-b>
 //	orch admin migrate
@@ -81,7 +82,7 @@ func rootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(validateCmd(), runCmd(), statusCmd(), logsCmd(), compareCmd(), adminCmd())
+	root.AddCommand(validateCmd(), runCmd(), statusCmd(), cancelCmd(), logsCmd(), compareCmd(), adminCmd())
 	return root
 }
 
@@ -270,6 +271,22 @@ func printExperiment(w io.Writer, exp api.ExperimentDetail) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%d\t$%.4f\n", c.Task, c.Agent, c.Model, c.Passed, c.Trials, c.InfraFailed, c.MeanCostUSD)
 	}
 	tw.Flush()
+}
+
+func cancelCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "cancel <experiment-id>",
+		Short: "Cancel an experiment: queued trials now, running ones at their next lease renewal",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var exp api.ExperimentOut
+			if err := callAPI(cmd.Context(), http.MethodPost, "/experiments/"+url.PathEscape(args[0])+"/cancel", nil, &exp); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n  %s\n", exp.Name, exp.Status, formatCounts(exp.Counts))
+			return nil
+		},
+	}
 }
 
 func logsCmd() *cobra.Command {

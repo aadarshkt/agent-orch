@@ -3,6 +3,7 @@ package experiments
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -14,7 +15,6 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
-	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
 
 // trialColumns are the columns Submit fills; the rest take their defaults
@@ -232,8 +232,36 @@ func canonicalTask(t config.TaskSpec) config.TaskSpec {
 	return t
 }
 
+// ErrNotFound is an experiment that doesn't exist or isn't the caller's
+// tenant's (the API answers 404 for both).
+var ErrNotFound = errors.New("experiment not found")
+
 // Cancel cancels queued trials now; running ones get cancel_requested so
 // their runner stops them on its next lease renewal. BUILD_GUIDE step 11.
+//
+// Cancelling a finished or already-cancelled experiment changes nothing.
 func Cancel(ctx context.Context, tx pgx.Tx, p tenancy.Principal, experimentID uuid.UUID) error {
-	return todo.Step(11)
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM experiments WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+		experimentID, p.TenantID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if status == "finished" || status == "cancelled" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE trials SET status = 'cancelled', finished_at = now(),
+		error = 'the experiment was cancelled'
+		WHERE experiment_id = $1 AND status = 'queued'`, experimentID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE trials SET cancel_requested = true
+		WHERE experiment_id = $1 AND status IN ('leased', 'running')`, experimentID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE experiments SET status = 'cancelled', finished_at = now() WHERE id = $1`, experimentID)
+	return err
 }
