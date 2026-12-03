@@ -13,8 +13,11 @@ scale, and seeing exactly why each run passed or failed.
   agents auditing a repository, with per-tenant isolation, budgets and fleet
   health.
 
+What the platform is for, who it serves and how we know it works:
+[docs/GOALS.md](docs/GOALS.md).
+
 The project is mid-rebuild. The platform's core pieces are scaffolded with
-their interfaces and spec tests, and are built milestone by milestone; see
+their interfaces and spec tests, and are built step by step; see
 [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md).
 
 ## How it fits together
