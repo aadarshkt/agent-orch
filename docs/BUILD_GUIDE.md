@@ -4,6 +4,9 @@ You build the core of the platform; this guide is the order, the definition
 of done for each step, and the things worth learning on the way.
 What the platform is for is in [GOALS.md](GOALS.md).
 
+Steps 1-15 below are built. The next milestone, proving the swarm finds
+real vulnerabilities, is in [HUNT_BUILD_GUIDE.md](HUNT_BUILD_GUIDE.md).
+
 The order is core-first. Phase 1 builds the thinnest version of every piece
 that the hello experiment touches, so a submitted experiment runs, gets
 graded and shows up in the results matrix. Phases 2 and 3 then deepen each
