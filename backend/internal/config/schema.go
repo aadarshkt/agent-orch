@@ -87,10 +87,16 @@ func (s *Seconds) UnmarshalJSON(data []byte) error {
 
 // Source is a git repo checked out at an explicit ref, optionally narrowed
 // to a path inside it.
+//
+// Isolated gives the sandbox the tree at Ref with a fresh one-commit .git:
+// no other commit of the repo is reachable from it. A benchmark checks out
+// the commit before a fix; without this, `git log --all` in the sandbox can
+// show the fix itself.
 type Source struct {
-	Repo string `json:"repo"`
-	Ref  string `json:"ref"`
-	Path string `json:"path"`
+	Repo     string `json:"repo"`
+	Ref      string `json:"ref"`
+	Path     string `json:"path"`
+	Isolated bool   `json:"isolated,omitempty"`
 }
 
 // RuntimeSpec is a black-box agent harness: an image whose entrypoint runs
