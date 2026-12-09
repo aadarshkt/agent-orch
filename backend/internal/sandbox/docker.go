@@ -126,9 +126,10 @@ type DockerSandbox struct {
 	DockerBin string
 	Platform  string
 	// Network is the Docker network to join; "" means none at all.
-	Network    string
-	OCIRuntime string
-	Labels     map[string]string
+	Network      string
+	OCIRuntime   string
+	Labels       map[string]string
+	ReadOnlyRoot bool
 }
 
 // RunArgs is the full `docker run` invocation for command.
@@ -160,6 +161,9 @@ func (s *DockerSandbox) RunArgs(command []string) ([]string, error) {
 	args = append(args, "--network", network)
 	if s.OCIRuntime != "" {
 		args = append(args, "--runtime", s.OCIRuntime)
+	}
+	if s.ReadOnlyRoot {
+		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m")
 	}
 	labelKeys := make([]string, 0, len(s.Labels))
 	for k := range s.Labels {
@@ -329,18 +333,19 @@ func (p *DockerProvider) Create(opts CreateOptions) (Sandbox, error) {
 		labels[k] = v
 	}
 	return &DockerSandbox{
-		Workspace:  Workspace{Root: opts.Workspace},
-		Image:      opts.Image,
-		Name:       containerName(opts.NameHint),
-		EnvFile:    opts.EnvFile,
-		CPUs:       limits.CPUs,
-		Memory:     limits.Memory,
-		PidsLimit:  limits.Pids,
-		DockerBin:  p.DockerBin,
-		Platform:   platform,
-		Network:    opts.Network,
-		OCIRuntime: opts.OCIRuntime,
-		Labels:     labels,
+		Workspace:    Workspace{Root: opts.Workspace},
+		Image:        opts.Image,
+		Name:         containerName(opts.NameHint),
+		EnvFile:      opts.EnvFile,
+		CPUs:         limits.CPUs,
+		Memory:       limits.Memory,
+		PidsLimit:    limits.Pids,
+		DockerBin:    p.DockerBin,
+		Platform:     platform,
+		Network:      opts.Network,
+		OCIRuntime:   opts.OCIRuntime,
+		Labels:       labels,
+		ReadOnlyRoot: opts.ReadOnlyRoot,
 	}, nil
 }
 

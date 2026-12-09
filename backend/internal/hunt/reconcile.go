@@ -223,8 +223,136 @@ func afterHunt(ctx context.Context, tx pgx.Tx, h db.Hunt, spec *config.HuntSpec)
 	return err
 }
 
+// afterVerify records each verified issue's verdict from its verify
+// trial's PoC grade, then finishes the hunt.
 func afterVerify(ctx context.Context, tx pgx.Tx, h db.Hunt, spec *config.HuntSpec) error {
+	if err := recordVerdicts(ctx, tx, h, spec); err != nil {
+		return fmt.Errorf("verdicts: %w", err)
+	}
 	return finish(ctx, tx, h, spec)
+}
+
+// recordVerdicts maps each verify trial's PoC grade onto its issue:
+//
+//	grade confirmed / rejected / unverifiable  -> the same status
+//	no grade (the trial failed before grading) -> unverifiable, with the
+//	                                              trial's failure kind as
+//	                                              the cause
+//
+// and, for a benchmark, sets benchmark_match: proved when the PoC fired on
+// the vulnerable build and never on the fix, located when the issue sits
+// where the known bug is, none otherwise.
+func recordVerdicts(ctx context.Context, tx pgx.Tx, h db.Hunt, spec *config.HuntSpec) error {
+	rows, err := tx.Query(ctx, `SELECT k.external_id, t.id, t.status, coalesce(t.failure_kind, ''), coalesce(t.error, ''),
+			g.details
+		FROM trials t
+		JOIN tasks k ON k.id = t.task_id
+		LEFT JOIN grades g ON g.trial_id = t.id AND g.grader = $2
+		WHERE t.experiment_id = $1`, *h.VerifyExperimentID, PoCGrader)
+	if err != nil {
+		return err
+	}
+	type verdict struct {
+		trialID uuid.UUID
+		status  string
+		details map[string]any
+	}
+	byTask := map[string]verdict{}
+	for rows.Next() {
+		var task, trialStatus, failureKind, trialErr string
+		var trialID uuid.UUID
+		var raw []byte
+		if err := rows.Scan(&task, &trialID, &trialStatus, &failureKind, &trialErr, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		v := verdict{trialID: trialID, details: map[string]any{}}
+		if raw != nil {
+			_ = json.Unmarshal(raw, &v.details)
+		}
+		v.status, _ = v.details["status"].(string)
+		if v.status == "" {
+			// No usable grade: the trial never got to grading.
+			v.status = "unverifiable"
+			cause := failureKind
+			if cause == "" {
+				cause = "infra"
+			}
+			v.details["status"], v.details["cause"] = v.status, cause
+			if v.details["reason"] == nil {
+				v.details["reason"] = fmt.Sprintf("the verify trial ended %s before its PoC was graded: %s", trialStatus, trialErr)
+			}
+		}
+		byTask[task] = v
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	issues, err := huntIssues(ctx, tx, h.ID)
+	if err != nil {
+		return err
+	}
+	for _, issue := range issues {
+		if issue.VerifyTask == nil || issue.Status != "verifying" {
+			// Not verified (over budget): it can still be where the bug is.
+			if spec.Benchmark != nil && located(ctx, tx, issue, spec.Benchmark) {
+				if _, err := tx.Exec(ctx, `UPDATE issues SET benchmark_match = 'located' WHERE id = $1`, issue.ID); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		v, ok := byTask[*issue.VerifyTask]
+		if !ok {
+			v = verdict{status: "unverifiable", details: map[string]any{
+				"status": "unverifiable", "cause": "infra", "reason": "no verify trial for this issue"}}
+		}
+		match := "none"
+		if spec.Benchmark != nil {
+			if located(ctx, tx, issue, spec.Benchmark) {
+				match = "located"
+			}
+			if v.status == "confirmed" && v.details["proved"] == true {
+				match = "proved"
+			}
+		}
+		raw, err := json.Marshal(v.details)
+		if err != nil {
+			return err
+		}
+		var trialID *uuid.UUID
+		if v.trialID != uuid.Nil {
+			trialID = &v.trialID
+		}
+		_, err = tx.Exec(ctx, `UPDATE issues SET status = $2, verdict = $3, verify_trial_id = $4, benchmark_match = $5
+			WHERE id = $1`, issue.ID, v.status, raw, trialID, match)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// located reports whether an issue sits where the benchmark's bug is: the
+// same file, and the same function when the benchmark names one (any of the
+// issue's findings may name it).
+func located(ctx context.Context, tx pgx.Tx, issue db.Issue, b *config.HuntBenchmark) bool {
+	for _, loc := range b.Locations {
+		if loc.File != issue.File {
+			continue
+		}
+		if loc.Function == "" {
+			return true
+		}
+		var n int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM findings WHERE issue_id = $1 AND function = $2`,
+			issue.ID, loc.Function).Scan(&n)
+		if err == nil && n > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // finish builds the report and marks the hunt done.

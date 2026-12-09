@@ -86,6 +86,9 @@ type CreateOptions struct {
 	// Labels tag the sandbox so a restarted runner can find and remove the
 	// ones it left behind.
 	Labels map[string]string
+	// ReadOnlyRoot makes the image's filesystem read-only, with a small
+	// tmpfs at /tmp; only the workspace stays writable.
+	ReadOnlyRoot bool
 }
 
 // ResourceLimits left empty fall back to the provider's defaults.

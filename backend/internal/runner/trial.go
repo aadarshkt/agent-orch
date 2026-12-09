@@ -220,7 +220,7 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 
 	// Grade whenever the agent got to run, even past its timeout: what it
 	// left behind is still a fact worth recording.
-	res.grades = t.grade(ctx, spec, task, sb)
+	res.grades = t.grade(ctx, spec, task, sb, trialDir)
 	if ctx.Err() != nil {
 		return t.stopped(ctx, res, "grade", context.Cause(ctx))
 	}
@@ -443,13 +443,18 @@ func (t *trialRun) runtimeEnv(ctx context.Context, plan experiments.TrialPlan) (
 	return env, nil
 }
 
-func (t *trialRun) grade(ctx context.Context, spec config.ExperimentSpec, task config.TaskSpec, sb sandbox.Sandbox) []graders.Result {
+func (t *trialRun) grade(ctx context.Context, spec config.ExperimentSpec, task config.TaskSpec, sb sandbox.Sandbox, trialDir string) []graders.Result {
+	gc := graders.Context{
+		Task: task, Sandbox: sb, Workspace: sb.Dir(),
+		Provider: t.r.Provider, ScratchDir: filepath.Join(trialDir, "grader"),
+		Labels: map[string]string{LabelTrial: t.trial.ID.String(), LabelRunner: t.r.Config.RunnerID},
+	}
 	var results []graders.Result
 	for _, gs := range spec.Graders {
 		g, err := graders.Build(gs)
 		if err == nil {
 			var res graders.Result
-			res, err = g.Grade(ctx, graders.Context{Task: task, Sandbox: sb, Workspace: sb.Dir()})
+			res, err = g.Grade(ctx, gc)
 			if err == nil {
 				results = append(results, res)
 				t.emit("note", map[string]any{"message": "graded " + gs.Name, "grader": gs.Name, "passed": res.Passed})

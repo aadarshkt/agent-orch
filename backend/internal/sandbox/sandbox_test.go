@@ -497,3 +497,19 @@ func TestResolveInside(t *testing.T) {
 		t.Fatalf("'..' must be refused, got %v", err)
 	}
 }
+
+func TestReadOnlyRootFlags(t *testing.T) {
+	p := &DockerProvider{DockerBin: "docker"}
+	sb, err := p.Create(CreateOptions{Workspace: filepath.Join(t.TempDir(), "ws"), Image: "img", ReadOnlyRoot: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := sb.(*DockerSandbox).RunArgs([]string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m") || !strings.Contains(joined, "--network none") {
+		t.Fatalf("args: %s", joined)
+	}
+}

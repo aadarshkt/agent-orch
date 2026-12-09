@@ -359,3 +359,70 @@ func TestNoFindingsFinishesWithoutVerifying(t *testing.T) {
 		t.Fatalf("hunt: %+v", got)
 	}
 }
+
+// runVerifyPhase finishes the verify trials with PoC grades, by task.
+func runVerifyPhase(t *testing.T, pool *pgxpool.Pool, h db.Hunt, grades map[string]gradeRow, failed map[string]string) {
+	t.Helper()
+	for _, tr := range trialsOf(t, pool, *h.VerifyExperimentID) {
+		if kind, ok := failed[tr.Task]; ok {
+			finishTrial(t, pool, tr.ID, "failed", kind, 0.002, nil)
+			continue
+		}
+		finishTrial(t, pool, tr.ID, "succeeded", "", 0.003, map[string]gradeRow{PoCGrader: grades[tr.Task]})
+	}
+	finishExperiment(t, pool, *h.VerifyExperimentID)
+}
+
+var (
+	confirmedProved = gradeRow{passed: ptr(true), details: map[string]any{
+		"status": "confirmed", "proved": true, "flaky": false,
+		"report": map[string]any{"kind": "heap-buffer-overflow", "frame": map[string]any{"function": "parse_record", "file": "src/record.c", "line": 18}},
+	}}
+	rejectedByOracle = gradeRow{passed: ptr(false), details: map[string]any{"status": "rejected", "cause": "oracle", "reason": "the oracle fired in 0 of 3 runs"}}
+)
+
+func huntThroughVerify(t *testing.T, pool *pgxpool.Pool, grades map[string]gradeRow, failed map[string]string) db.Hunt {
+	t.Helper()
+	h := submitHunt(t, pool, newTenant(t, pool), toySpec(t, nil))
+	runHuntPhase(t, pool, h)
+	r := &Reconciler{DB: pool}
+	if _, err := r.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h = loadHunt(t, pool, h.ID)
+	runVerifyPhase(t, pool, h, grades, failed)
+	if moved, err := r.Tick(ctx); err != nil || moved != 1 {
+		t.Fatalf("moved=%d err=%v", moved, err)
+	}
+	return loadHunt(t, pool, h.ID)
+}
+
+func TestVerdictsLandOnIssues(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	h := huntThroughVerify(t, pool, map[string]gradeRow{"issue-001": confirmedProved, "issue-002": rejectedByOracle}, nil)
+	if h.Phase != PhaseDone || h.Report == nil {
+		t.Fatalf("hunt: phase %s, report %s", h.Phase, h.Report)
+	}
+	issues, _ := huntIssues(ctx, pool, h.ID)
+	if issues[0].Status != "confirmed" || issues[0].BenchmarkMatch != "proved" || issues[0].VerifyTrialID == nil {
+		t.Fatalf("issue 1: %+v", issues[0])
+	}
+	if issues[1].Status != "rejected" || issues[1].BenchmarkMatch != "none" {
+		t.Fatalf("issue 2: %+v", issues[1])
+	}
+}
+
+func TestAFailedVerifyTrialIsUnverifiableNotRejected(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	h := huntThroughVerify(t, pool, map[string]gradeRow{"issue-002": rejectedByOracle}, map[string]string{"issue-001": "infra"})
+	issues, _ := huntIssues(ctx, pool, h.ID)
+	var verdict map[string]any
+	_ = json.Unmarshal(issues[0].Verdict, &verdict)
+	if issues[0].Status != "unverifiable" || verdict["cause"] != "infra" {
+		t.Fatalf("issue 1: %s %v", issues[0].Status, verdict)
+	}
+	// Unproved, but the hunters still found the right place.
+	if issues[0].BenchmarkMatch != "located" {
+		t.Fatalf("benchmark match: %s", issues[0].BenchmarkMatch)
+	}
+}
