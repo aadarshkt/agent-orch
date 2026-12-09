@@ -28,6 +28,7 @@ import (
 
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
+	"github.com/aadarshkt/agent-orch/backend/internal/experiments"
 )
 
 // DefaultInterval is how often the reconciler looks at active hunts.
@@ -163,16 +164,63 @@ func advance(ctx context.Context, tx pgx.Tx, h db.Hunt) (bool, error) {
 	return true, afterVerify(ctx, tx, h, &spec)
 }
 
-// afterHunt ingests the hunters' findings and dedups them into issues,
-// then finishes the hunt.
+// afterHunt ingests the hunters' findings, dedups them into issues and
+// queues the verify experiment for as many issues as the verify budget
+// pays for, best-ranked first. With nothing to verify the hunt is done.
 func afterHunt(ctx context.Context, tx pgx.Tx, h db.Hunt, spec *config.HuntSpec) error {
 	if _, err := ingest(ctx, tx, h); err != nil {
 		return fmt.Errorf("ingest: %w", err)
 	}
-	if _, err := storeIssues(ctx, tx, h); err != nil {
+	issues, err := storeIssues(ctx, tx, h)
+	if err != nil {
 		return fmt.Errorf("dedup: %w", err)
 	}
-	return finish(ctx, tx, h, spec)
+	limit := spec.MaxVerified()
+	var verify []VerifyIssue
+	var skipped []uuid.UUID
+	for _, issue := range issues {
+		if limit >= 0 && len(verify) >= limit {
+			skipped = append(skipped, issue.ID)
+			continue
+		}
+		var f Finding
+		if err := json.Unmarshal(issue.Representative, &f); err != nil {
+			return permanent(fmt.Errorf("issue %d: %w", issue.Ordinal, err))
+		}
+		verify = append(verify, VerifyIssue{Ordinal: issue.Ordinal, Finding: f})
+	}
+	if len(skipped) > 0 {
+		_, err := tx.Exec(ctx, `UPDATE issues SET status = 'skipped',
+			verdict = '{"reason": "over the verify budget"}' WHERE id = ANY($1)`, skipped)
+		if err != nil {
+			return err
+		}
+	}
+	if len(verify) == 0 {
+		return finish(ctx, tx, h, spec)
+	}
+
+	exp, tasks, err := VerifyExperiment(spec, verify)
+	if err != nil {
+		return permanent(fmt.Errorf("verify experiment: %w", err))
+	}
+	created, err := experiments.Submit(ctx, tx, principalFor(h), exp, tasks)
+	if err != nil {
+		if errors.Is(err, experiments.ErrInvalid) {
+			err = permanent(err)
+		}
+		return fmt.Errorf("submit verify experiment: %w", err)
+	}
+	for _, v := range verify {
+		_, err := tx.Exec(ctx, `UPDATE issues SET status = 'verifying', verify_task = $3
+			WHERE hunt_id = $1 AND ordinal = $2`, h.ID, v.Ordinal, VerifyTaskID(v.Ordinal))
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE hunts SET phase = $2, verify_experiment_id = $3, updated_at = now() WHERE id = $1`,
+		h.ID, PhaseVerifying, created.ID)
+	return err
 }
 
 func afterVerify(ctx context.Context, tx pgx.Tx, h db.Hunt, spec *config.HuntSpec) error {

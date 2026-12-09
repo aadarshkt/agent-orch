@@ -275,3 +275,87 @@ func TestHuntPhaseEndsInTwoIssues(t *testing.T) {
 		t.Fatalf("%d findings without an issue", unlinked)
 	}
 }
+
+func TestVerifyExperimentIsQueuedBlind(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	h := submitHunt(t, pool, newTenant(t, pool), toySpec(t, nil))
+	runHuntPhase(t, pool, h)
+	if _, err := (&Reconciler{DB: pool}).Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h = loadHunt(t, pool, h.ID)
+	if h.Phase != PhaseVerifying || h.VerifyExperimentID == nil {
+		t.Fatalf("hunt: phase %s, verify %v", h.Phase, h.VerifyExperimentID)
+	}
+	trials := trialsOf(t, pool, *h.VerifyExperimentID)
+	if len(trials) != 2 || trials[0].Task != "issue-001" || trials[0].Model != "fake-a" {
+		t.Fatalf("verify trials: %+v", trials)
+	}
+	task := trials[0].Spec
+	issue, _ := task.Metadata["issue"].(map[string]any)
+	location, _ := issue["location"].(map[string]any)
+	if location["function"] != "parse_record" || !task.Repo.Isolated {
+		t.Fatalf("issue-001 should be the parse_record overflow, isolated: %+v", task)
+	}
+	if !strings.Contains(task.Prompt, "toyparse") || !strings.Contains(task.Prompt, "parse_record") {
+		t.Fatalf("prompt:\n%s", task.Prompt)
+	}
+	staged, _ := json.Marshal(task)
+	for _, secret := range []string{"bb08cbf", "target-toy:fixed", "toy-1"} {
+		if strings.Contains(string(staged), secret) {
+			t.Fatalf("a verify task leaks %q", secret)
+		}
+	}
+	// The grader, which never reaches the sandbox, does know the fix.
+	var spec config.ExperimentSpec
+	var raw []byte
+	_ = pool.QueryRow(ctx, `SELECT spec FROM experiments WHERE id = $1`, *h.VerifyExperimentID).Scan(&raw)
+	_ = json.Unmarshal(raw, &spec)
+	if g := spec.Graders[0]; g.Type != "poc" || g.PoC == nil || g.PoC.FixedImage == nil || *g.PoC.FixedImage != "target-toy:fixed" {
+		t.Fatalf("grader: %+v", spec.Graders)
+	}
+
+	var statuses []string
+	rows, _ := pool.Query(ctx, `SELECT status FROM issues WHERE hunt_id = $1 ORDER BY ordinal`, h.ID)
+	statuses, _ = pgx.CollectRows(rows, pgx.RowTo[string])
+	if strings.Join(statuses, ",") != "verifying,verifying" {
+		t.Fatalf("issue statuses: %v", statuses)
+	}
+}
+
+func TestVerifyBudgetSkipsTheLowestRanked(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	spec := toySpec(t, func(m map[string]any) {
+		m["budget"] = map[string]any{"per_trial_usd": 0.01, "hunt_usd": 0.1, "verify_usd": 0.01}
+	})
+	h := submitHunt(t, pool, newTenant(t, pool), spec)
+	runHuntPhase(t, pool, h)
+	if _, err := (&Reconciler{DB: pool}).Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h = loadHunt(t, pool, h.ID)
+	if n := len(trialsOf(t, pool, *h.VerifyExperimentID)); n != 1 {
+		t.Fatalf("want 1 verify trial within budget, got %d", n)
+	}
+	var skipped string
+	_ = pool.QueryRow(ctx, `SELECT file FROM issues WHERE hunt_id = $1 AND status = 'skipped'`, h.ID).Scan(&skipped)
+	if skipped != "src/name.c" {
+		t.Fatalf("the decoy (ranked second) should be skipped, got %q", skipped)
+	}
+}
+
+func TestNoFindingsFinishesWithoutVerifying(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	h := submitHunt(t, pool, newTenant(t, pool), toySpec(t, nil))
+	empty := gradeRow{passed: ptr(true), details: map[string]any{"findings": []Finding{}, "rejected": []Rejection{}}}
+	for _, tr := range trialsOf(t, pool, *h.HuntExperimentID) {
+		finishTrial(t, pool, tr.ID, "succeeded", "", 0, map[string]gradeRow{FindingsGrader: empty})
+	}
+	finishExperiment(t, pool, *h.HuntExperimentID)
+	if _, err := (&Reconciler{DB: pool}).Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadHunt(t, pool, h.ID); got.Phase != PhaseDone || got.VerifyExperimentID != nil {
+		t.Fatalf("hunt: %+v", got)
+	}
+}
