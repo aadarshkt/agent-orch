@@ -163,10 +163,14 @@ func advance(ctx context.Context, tx pgx.Tx, h db.Hunt) (bool, error) {
 	return true, afterVerify(ctx, tx, h, &spec)
 }
 
-// afterHunt ingests the hunters' findings, then finishes the hunt.
+// afterHunt ingests the hunters' findings and dedups them into issues,
+// then finishes the hunt.
 func afterHunt(ctx context.Context, tx pgx.Tx, h db.Hunt, spec *config.HuntSpec) error {
 	if _, err := ingest(ctx, tx, h); err != nil {
 		return fmt.Errorf("ingest: %w", err)
+	}
+	if _, err := storeIssues(ctx, tx, h); err != nil {
+		return fmt.Errorf("dedup: %w", err)
 	}
 	return finish(ctx, tx, h, spec)
 }
@@ -257,4 +261,67 @@ func ingest(ctx context.Context, tx pgx.Tx, h db.Hunt) (int, error) {
 		}
 	}
 	return stored, nil
+}
+
+// storeIssues dedups the hunt's findings into issues, ranked in
+// verification order, and links each finding to its issue. A hunt that
+// already has issues keeps them.
+func storeIssues(ctx context.Context, tx pgx.Tx, h db.Hunt) ([]db.Issue, error) {
+	if existing, err := huntIssues(ctx, tx, h.ID); err != nil || len(existing) > 0 {
+		return existing, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, trial_id, finding FROM findings WHERE hunt_id = $1
+		ORDER BY trial_id, idx`, h.ID)
+	if err != nil {
+		return nil, err
+	}
+	var stored []StoredFinding
+	for rows.Next() {
+		var s StoredFinding
+		var raw []byte
+		if err := rows.Scan(&s.ID, &s.TrialID, &raw); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &s.Finding); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("finding %s: %w", s.ID, err)
+		}
+		stored = append(stored, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for ordinal, c := range Dedup(stored, DefaultWindow) {
+		rep, err := json.Marshal(stored[c.Representative].Finding)
+		if err != nil {
+			return nil, err
+		}
+		var issueID uuid.UUID
+		err = tx.QueryRow(ctx, `INSERT INTO issues (tenant_id, hunt_id, ordinal, family, file, start_line, end_line,
+				function, severity, representative, finding_count, hunter_count)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10, $11, $12) RETURNING id`,
+			h.TenantID, h.ID, ordinal+1, c.Family, c.File, c.StartLine, c.EndLine, c.Function, c.Severity,
+			rep, c.FindingCount, c.HunterCount).Scan(&issueID)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]uuid.UUID, len(c.Members))
+		for i, m := range c.Members {
+			ids[i] = stored[m].ID
+		}
+		if _, err := tx.Exec(ctx, `UPDATE findings SET issue_id = $2 WHERE id = ANY($1)`, ids, issueID); err != nil {
+			return nil, err
+		}
+	}
+	return huntIssues(ctx, tx, h.ID)
+}
+
+func huntIssues(ctx context.Context, q db.DBTX, huntID uuid.UUID) ([]db.Issue, error) {
+	rows, err := q.Query(ctx, `SELECT * FROM issues WHERE hunt_id = $1 ORDER BY ordinal`, huntID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[db.Issue])
 }

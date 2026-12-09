@@ -254,3 +254,24 @@ func TestCancelledExperimentCancelsTheHunt(t *testing.T) {
 		t.Fatalf("%d trials still queued", queued)
 	}
 }
+
+func TestHuntPhaseEndsInTwoIssues(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	h := submitHunt(t, pool, newTenant(t, pool), toySpec(t, nil))
+	runHuntPhase(t, pool, h)
+	if moved, err := (&Reconciler{DB: pool}).Tick(ctx); err != nil || moved != 1 {
+		t.Fatalf("moved=%d err=%v", moved, err)
+	}
+	issues, err := huntIssues(ctx, pool, h.ID)
+	if err != nil || len(issues) != 2 {
+		t.Fatalf("issues=%+v err=%v", issues, err)
+	}
+	if issues[0].File != "src/record.c" || issues[0].HunterCount != 6 || issues[1].File != "src/name.c" {
+		t.Fatalf("issues: %+v", issues)
+	}
+	var unlinked int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM findings WHERE hunt_id = $1 AND issue_id IS NULL`, h.ID).Scan(&unlinked)
+	if unlinked != 0 {
+		t.Fatalf("%d findings without an issue", unlinked)
+	}
+}
