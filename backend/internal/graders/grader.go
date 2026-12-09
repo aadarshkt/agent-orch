@@ -42,6 +42,8 @@ func Build(spec config.GraderSpec) (Grader, error) {
 	switch spec.Type {
 	case "command":
 		return &CommandGrader{Spec: spec}, nil
+	case "findings":
+		return &FindingsGrader{Spec: spec}, nil
 	}
 	return nil, fmt.Errorf("unknown grader type %q", spec.Type)
 }

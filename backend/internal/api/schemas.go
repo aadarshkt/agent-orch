@@ -4,6 +4,7 @@ package api
 // and the orch CLI mirror these JSON names.
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -112,4 +113,46 @@ type RunnerOut struct {
 type FleetOut struct {
 	Runners []RunnerOut  `json:"runners"`
 	Counts  StatusCounts `json:"counts"`
+}
+
+// SubmitHuntRequest is a hunt file, already loaded by the CLI (a relative
+// target repo is resolved there). Rebuild it with config.ParseHunt.
+type SubmitHuntRequest struct {
+	Spec map[string]any `json:"spec"`
+}
+
+type HuntOut struct {
+	ID         uuid.UUID      `json:"id"`
+	Name       string         `json:"name"`
+	Phase      string         `json:"phase"`
+	Error      *string        `json:"error"`
+	CreatedAt  time.Time      `json:"created_at"`
+	FinishedAt *time.Time     `json:"finished_at"`
+	Hunt       *ExperimentOut `json:"hunt_experiment"`
+	Verify     *ExperimentOut `json:"verify_experiment"`
+}
+
+type IssueOut struct {
+	ID             uuid.UUID       `json:"id"`
+	Ordinal        int             `json:"ordinal"`
+	Family         string          `json:"family"`
+	File           string          `json:"file"`
+	StartLine      int             `json:"start_line"`
+	EndLine        int             `json:"end_line"`
+	Function       *string         `json:"function"`
+	Severity       *string         `json:"severity"`
+	Title          string          `json:"title"`
+	FindingCount   int             `json:"finding_count"`
+	HunterCount    int             `json:"hunter_count"`
+	Status         string          `json:"status"`
+	Verdict        json.RawMessage `json:"verdict"`
+	VerifyTrialID  *uuid.UUID      `json:"verify_trial_id"`
+	BenchmarkMatch string          `json:"benchmark_match"`
+}
+
+type HuntDetail struct {
+	HuntOut
+	Spec   map[string]any  `json:"spec"`
+	Issues []IssueOut      `json:"issues"`
+	Report json.RawMessage `json:"report"` // null until the hunt is done
 }

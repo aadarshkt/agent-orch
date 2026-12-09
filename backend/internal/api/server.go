@@ -50,6 +50,11 @@ func New(pool *pgxpool.Pool) http.Handler {
 	mux.Handle("GET /trials/{id}/grades", s.authed("", s.listGrades))
 	mux.Handle("GET /trials/{id}/events", s.authed("", s.streamEvents))
 
+	mux.Handle("POST /hunts", s.authed("member", s.submitHunt))
+	mux.Handle("GET /hunts", s.authed("", s.listHunts))
+	mux.Handle("GET /hunts/{id}", s.authed("", s.getHunt))
+	mux.Handle("POST /hunts/{id}/cancel", s.authed("member", s.cancelHunt))
+
 	mux.Handle("GET /fleet", s.authed("", s.fleet))
 
 	return withCORS(corsFromEnv(), recoverNotBuilt(mux))

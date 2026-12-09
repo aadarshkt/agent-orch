@@ -16,6 +16,7 @@ import (
 
 	"github.com/aadarshkt/agent-orch/backend/internal/api"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
+	"github.com/aadarshkt/agent-orch/backend/internal/hunt"
 	"github.com/aadarshkt/agent-orch/backend/internal/serve"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
@@ -45,5 +46,13 @@ func run(ctx context.Context, addr string) error {
 		return err
 	}
 	defer pool.Close()
+	// Hunts move between phases in the background. The reconciler works
+	// across tenants, so it runs on the pool without a Principal (the table
+	// owner, which row-level security doesn't apply to). Several API
+	// processes may all run one: a hunt's row stays locked while it
+	// advances. HUNT_RECONCILER=0 turns it off.
+	if os.Getenv("HUNT_RECONCILER") != "0" {
+		go (&hunt.Reconciler{DB: pool}).Run(ctx)
+	}
 	return serve.Run(ctx, "api", addr, api.New(pool))
 }
