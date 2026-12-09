@@ -376,6 +376,9 @@ func runVerifyPhase(t *testing.T, pool *pgxpool.Pool, h db.Hunt, grades map[stri
 var (
 	confirmedProved = gradeRow{passed: ptr(true), details: map[string]any{
 		"status": "confirmed", "proved": true, "flaky": false,
+		"vuln":   map[string]any{"fired": 3, "quiet": 0},
+		"fixed":  map[string]any{"fired": 0, "quiet": 3},
+		"input":  map[string]any{"name": "input.toy", "sha256": "abc"},
 		"report": map[string]any{"kind": "heap-buffer-overflow", "frame": map[string]any{"function": "parse_record", "file": "src/record.c", "line": 18}},
 	}}
 	rejectedByOracle = gradeRow{passed: ptr(false), details: map[string]any{"status": "rejected", "cause": "oracle", "reason": "the oracle fired in 0 of 3 runs"}}
@@ -424,5 +427,55 @@ func TestAFailedVerifyTrialIsUnverifiableNotRejected(t *testing.T) {
 	// Unproved, but the hunters still found the right place.
 	if issues[0].BenchmarkMatch != "located" {
 		t.Fatalf("benchmark match: %s", issues[0].BenchmarkMatch)
+	}
+}
+
+func TestReport(t *testing.T) {
+	pool := dbtest.Fresh(t)
+	h := huntThroughVerify(t, pool, map[string]gradeRow{"issue-001": confirmedProved, "issue-002": rejectedByOracle}, nil)
+	var r Report
+	if err := json.Unmarshal(h.Report, &r); err != nil {
+		t.Fatal(err)
+	}
+	f := r.Funnel
+	if f.HuntTrials != 6 || f.Findings != 10 || f.FindingsRejected != 2 || f.Issues != 2 || f.Verified != 2 ||
+		f.Confirmed != 1 || f.Rejected != 1 {
+		t.Fatalf("funnel: %+v", f)
+	}
+	b := r.Benchmark
+	if b == nil || b.Found != "proved" || *b.Issue != 1 || b.LocatedBy != 6 || b.VulnFired != 3 || b.VulnRuns != 3 ||
+		b.FixedFired != 0 || b.FixedRuns != 3 {
+		t.Fatalf("benchmark: %+v", b)
+	}
+	if r.OtherConfirmed != 0 {
+		t.Fatalf("other confirmed: %d", r.OtherConfirmed)
+	}
+	// 6 hunt trials at $0.01, 2 verify trials at $0.003.
+	if r.Cost.HuntUSD < 0.0599 || r.Cost.HuntUSD > 0.0601 || r.Cost.PerConfirmedUSD == nil || *r.Cost.PerConfirmedUSD < 0.0659 {
+		t.Fatalf("cost: %+v", r.Cost)
+	}
+	if len(r.Issues[0].FoundBy) != 6 || r.Issues[0].OracleFrame != "parse_record src/record.c:18" {
+		t.Fatalf("issue 1: %+v", r.Issues[0])
+	}
+	confirmedHunters := 0
+	for _, row := range r.Hunters {
+		if row.Confirmed > 0 {
+			confirmedHunters++
+		}
+	}
+	if confirmedHunters != 6 {
+		t.Fatalf("every hunter reported the confirmed bug; %d credited", confirmedHunters)
+	}
+
+	var out strings.Builder
+	r.Render(&out)
+	text := out.String()
+	for _, want := range []string{"known bug", "PROVED", "located by 6/6 hunters", "1 confirmed (0 flaky), 1 rejected", "ISSUES", "HUNTERS"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("rendered report lacks %q:\n%s", want, text)
+		}
+	}
+	if testing.Verbose() {
+		t.Log("\n" + text)
 	}
 }

@@ -262,11 +262,11 @@ restart).
 
 1. **Expand** the hunt into an ordinary `ExperimentSpec`. Each focus
    becomes a `TaskSpec` with the target repo and ref, a prompt built from
-   `docs/prompts/hunter.md` plus the focus, and `metadata.hunt_id` and
+   `internal/hunt/prompts/hunter.md` plus the focus, and `metadata.hunt_id` and
    `metadata.focus`. Hunters x models become agents, and `seeds` carries
    over. Submit it with the existing `experiments.Submit`, so the claim,
    leases, budgets and traces all come for free.
-2. **The hunter prompt** (`docs/prompts/hunter.md`) states the contract:
+2. **The hunter prompt** (`internal/hunt/prompts/hunter.md`) states the contract:
    - the focus, and the schema with one example;
    - only report what you can trace from attacker-controlled input;
    - fewer, better findings: an empty list is a fine answer;
@@ -331,7 +331,7 @@ bug disappears).
 
 ## Step 5: the verify phase
 
-**Files:** `internal/hunt/verify.go`, `docs/prompts/verifier.md`.
+**Files:** `internal/hunt/expand.go`, `internal/hunt/prompts/verifier.md`.
 
 1. After dedup, the reconciler submits a **verify experiment**: one task
    per issue. The task carries the representative finding's fields in
@@ -535,6 +535,54 @@ In the order the misses will likely point to:
 - **Verification retries** with a different model for `unverifiable
   (agent)` issues.
 - **Free-form PoCs** with the canary oracle, for web and logic bugs.
+
+## Status (2026-12-09)
+
+Steps 0-7 are built. With Docker running:
+
+```bash
+cd backend
+examples/hunts/toy/build.sh                      # toy.git, target images, fake agents
+go run ./cmd/orch hunt examples/hunts/toy/hunt.yaml --follow
+```
+
+takes the toy target from yaml to a report in about ten seconds:
+the known bug PROVED (PoC fired on vuln 3/3, on fixed 0/3), 10 findings
+deduped into 2 issues, the decoy rejected, the same numbers on every run.
+`go test ./internal/hunt/ ./internal/graders/` covers each step, and
+`TestPoCGraderAgainstTheToyTarget` runs the PoC grader against the real
+toy images.
+
+Where the build went its own way:
+
+- **Findings travel as a grade, not an artifact.** A new `findings`
+  grader parses `out/findings.json` inside the runner and stores the
+  result as the trial's grade details. Ingest reads the database only, so
+  the API needs no access to artifact storage.
+- **Fewer phases.** Ingest, dedup and queuing the verify experiment happen
+  in one transaction, so a hunt goes `hunting -> verifying -> done` (or
+  `failed`, `cancelled`) and never rests in between. There is no advisory
+  lock: each hunt's row is taken with `FOR UPDATE SKIP LOCKED`, so several
+  API processes can all run the reconciler.
+- **Budgets are checked up front.** Total budgets aren't enforced at run
+  time anywhere in the platform, so `hunt_usd` is checked against
+  trials x `per_trial_usd` (which each gateway key enforces) at
+  submission, and `verify_usd` caps how many issues are verified (the rest
+  are `skipped`, lowest-ranked first).
+- **Families are coarser than planned.** All memory-safety CWEs share one
+  `memory` family, because hunters label the same overflow CWE-122,
+  CWE-787 or CWE-131.
+- **The canary oracle is specified but not built.** `hunt.yaml` refuses
+  `oracle: canary` with a clear message.
+- **Cheat tests are Go tests**, not fake-verifier modes:
+  `TestPoCCheatsAreRefused` covers traversal, symlinks, a 2 GiB input,
+  unlisted entrypoints and script-like PoCs.
+- **The report is stored as `hunts.report`** and rendered by
+  `orch hunt report` (`--json` for the raw form), rather than written as a
+  Markdown artifact. `orch hunt --dry-run` validates a file without
+  submitting it.
+- **`Source.isolated`** is the history fix from step 0: hunt and verify
+  tasks get a one-commit `.git`.
 
 ## Deliberately left out
 

@@ -6,6 +6,8 @@
 //	orch cancel <experiment-id>
 //	orch logs <trial-id>
 //	orch compare <experiment-a> <experiment-b>
+//	orch hunt <hunt.yaml> [--follow]
+//	orch hunt status|report <hunt-id>
 //	orch admin migrate
 //	orch admin bootstrap <tenant-slug> <email>
 //	orch admin set-secret <tenant-slug> <NAME> < value
@@ -84,7 +86,7 @@ func rootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(validateCmd(), runCmd(), statusCmd(), cancelCmd(), logsCmd(), compareCmd(), adminCmd())
+	root.AddCommand(validateCmd(), runCmd(), statusCmd(), cancelCmd(), logsCmd(), compareCmd(), huntCmd(), adminCmd())
 	return root
 }
 
