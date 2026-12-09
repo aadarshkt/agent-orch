@@ -246,3 +246,68 @@ type Runner struct {
 	StartedAt       time.Time       `db:"started_at"`
 	LastHeartbeatAt time.Time       `db:"last_heartbeat_at"`
 }
+
+// ── Hunts ────────────────────────────────────────────────────────────────
+
+// Hunt is one vulnerability hunt (internal/hunt). Phase is hunting ->
+// verifying -> done, or failed / cancelled.
+type Hunt struct {
+	ID                 uuid.UUID       `db:"id"`
+	TenantID           uuid.UUID       `db:"tenant_id"`
+	Name               string          `db:"name"`
+	Spec               json.RawMessage `db:"spec"` // config.HuntSpec
+	Phase              string          `db:"phase"`
+	Error              *string         `db:"error"`
+	HuntExperimentID   *uuid.UUID      `db:"hunt_experiment_id"`
+	VerifyExperimentID *uuid.UUID      `db:"verify_experiment_id"`
+	Report             json.RawMessage `db:"report"`
+	CreatedBy          *uuid.UUID      `db:"created_by"`
+	CreatedAt          time.Time       `db:"created_at"`
+	UpdatedAt          time.Time       `db:"updated_at"`
+	FinishedAt         *time.Time      `db:"finished_at"`
+}
+
+// Issue is a distinct bug after dedup.
+type Issue struct {
+	ID             uuid.UUID       `db:"id"`
+	TenantID       uuid.UUID       `db:"tenant_id"`
+	HuntID         uuid.UUID       `db:"hunt_id"`
+	Ordinal        int             `db:"ordinal"`
+	Family         string          `db:"family"`
+	File           string          `db:"file"`
+	StartLine      int             `db:"start_line"`
+	EndLine        int             `db:"end_line"`
+	Function       *string         `db:"function"`
+	Severity       *string         `db:"severity"`
+	Representative json.RawMessage `db:"representative"`
+	FindingCount   int             `db:"finding_count"`
+	HunterCount    int             `db:"hunter_count"`
+	// pending | verifying | confirmed | rejected | unverifiable | skipped
+	Status         string          `db:"status"`
+	Verdict        json.RawMessage `db:"verdict"`
+	VerifyTask     *string         `db:"verify_task"`
+	VerifyTrialID  *uuid.UUID      `db:"verify_trial_id"`
+	BenchmarkMatch string          `db:"benchmark_match"` // none | located | proved
+	CreatedAt      time.Time       `db:"created_at"`
+}
+
+// Finding is one hunter's parsed claim.
+type Finding struct {
+	ID         uuid.UUID       `db:"id"`
+	TenantID   uuid.UUID       `db:"tenant_id"`
+	HuntID     uuid.UUID       `db:"hunt_id"`
+	TrialID    uuid.UUID       `db:"trial_id"`
+	Idx        int             `db:"idx"`
+	Title      string          `db:"title"`
+	CWE        string          `db:"cwe"`
+	Family     string          `db:"family"`
+	File       string          `db:"file"`
+	StartLine  int             `db:"start_line"`
+	EndLine    int             `db:"end_line"`
+	Function   *string         `db:"function"`
+	Severity   *string         `db:"severity"`
+	Confidence *float64        `db:"confidence"`
+	Finding    json.RawMessage `db:"finding"`
+	IssueID    *uuid.UUID      `db:"issue_id"`
+	CreatedAt  time.Time       `db:"created_at"`
+}

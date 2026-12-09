@@ -217,11 +217,30 @@ func (s *SandboxPolicy) UnmarshalJSON(data []byte) error {
 }
 
 type GraderSpec struct {
-	Type string `json:"type"` // "command"
+	// command: the check command exits 0. findings: the hunter's
+	// out/findings.json parses (internal/hunt). poc: the verifier's PoC
+	// fires the target's oracle (needs PoC).
+	Type string `json:"type"`
 	Name string `json:"name"`
 	// Overrides the task's own Check when set.
-	Command []string `json:"command"`
-	Timeout Seconds  `json:"timeout"`
+	Command []string       `json:"command"`
+	Timeout Seconds        `json:"timeout"`
+	PoC     *PoCGraderSpec `json:"poc,omitempty"`
+}
+
+// PoCGraderSpec is what the PoC grader needs from a hunt's target. It lives
+// in the experiment spec, never in a task, because tasks are staged into the
+// agent's sandbox and FixedImage is the benchmark's answer.
+type PoCGraderSpec struct {
+	Image       string              `json:"image"`
+	Platform    *string             `json:"platform,omitempty"`
+	SourceRoot  string              `json:"source_root"`
+	Entrypoints map[string][]string `json:"entrypoints"`
+	Oracle      string              `json:"oracle"`
+	Repeats     int                 `json:"repeats"`
+	RunTimeout  Seconds             `json:"run_timeout"`
+	// FixedImage, for a benchmark, runs the same PoC against the fix.
+	FixedImage *string `json:"fixed_image,omitempty"`
 }
 
 // DefaultGraderTimeout applies when a grader doesn't set its own.

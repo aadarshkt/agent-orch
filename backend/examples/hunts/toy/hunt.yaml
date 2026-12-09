@@ -1,0 +1,66 @@
+# The toy hunt: the whole pipeline with no model and no cost.
+#
+#   examples/hunts/toy/build.sh             # toy.git, target images, fake agents
+#   go run ./cmd/orch hunt examples/hunts/toy/hunt.yaml --follow
+#
+# The fake hunter reports the real overflow three times and a decoy twice;
+# dedup should leave 2 issues, the PoC grader should confirm the real one
+# (and prove it against the fix) and reject the decoy.
+version: 1
+name: toy-heap-overflow
+description: A seeded heap overflow in a tiny record parser, found by canned agents.
+
+target:
+  repo: ./toy.git
+  ref: d37022425940aaa977d86278103ef2945a36aef5
+  image: target-toy:vuln
+  source_root: /src/toy
+  entrypoints:
+    toyparse: ["/opt/target/bin/toyparse", "{input}"]
+  oracle: sanitizer
+
+benchmark:
+  id: toy-1
+  fixed_ref: bb08cbf39cbb3517c8f1eb94a875968090df3339
+  fixed_image: target-toy:fixed
+  locations:
+    - {file: src/record.c, function: parse_record}
+
+focuses:
+  - id: parser-memory
+    prompt: Memory safety in record parsing (src/record.c).
+  - id: cli-input
+    prompt: Every path from the command line and the input file into the parser.
+  - id: integer-math
+    prompt: Integer overflow, truncation and sign errors in length arithmetic.
+
+runtimes:
+  - name: fake-hunter
+    image: agent-orch-fake-hunter:latest
+    command: ["/agent/run.sh"]
+  - name: fake-verifier
+    image: agent-orch-fake-verifier:latest
+    command: ["/agent/run.sh"]
+
+hunters:
+  - name: fake
+    runtime: fake-hunter
+    models: [fake-a, fake-b]
+
+seeds: 1
+
+verify:
+  runtime: fake-verifier
+  model: fake-a
+  repeats: 3
+
+budget:
+  per_trial_usd: 0.01
+  hunt_usd: 0.10
+  verify_usd: 0.10
+
+limits:
+  timeout: 5m
+
+sandbox:
+  network: none

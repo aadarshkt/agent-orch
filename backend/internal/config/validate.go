@@ -321,8 +321,14 @@ func (e *ExperimentSpec) validate(errs *fieldErrors) {
 	}
 	for i, g := range e.Graders {
 		loc := join("graders", strconv.Itoa(i))
-		if g.Type != "command" {
-			errs.add(join(loc, "type"), "must be \"command\"")
+		switch g.Type {
+		case "command", "findings":
+		case "poc":
+			if g.PoC == nil || g.PoC.Image == "" || len(g.PoC.Entrypoints) == 0 || g.PoC.Repeats < 1 {
+				errs.add(join(loc, "poc"), "the poc grader needs poc.image, poc.entrypoints and poc.repeats")
+			}
+		default:
+			errs.add(join(loc, "type"), "must be one of command, findings, poc")
 		}
 		if g.Name == "" {
 			errs.add(join(loc, "name"), "field required")
