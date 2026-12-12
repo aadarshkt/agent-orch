@@ -74,12 +74,18 @@ func LoadPricesFromEnv() error {
 // SetPrices replaces the price table (safe while calls are being costed).
 func SetPrices(table PriceTable) { prices.Store(&table) }
 
-// LookupPrice finds a model's price. A provider's own entry wins; an
-// OpenRouter "vendor/model" id falls back to the vendor's first-party price.
+// LookupPrice finds a model's price. A provider's own entry wins; a free
+// tier's model is priced at 0; an OpenRouter "vendor/model" id falls back to
+// the vendor's first-party price.
 func LookupPrice(provider, model string) (Price, bool) {
 	table := *prices.Load()
 	if p, ok := table[provider][model]; ok {
 		return p, true
+	}
+	// Free tiers mark their model ids: OpenRouter and Command Code with
+	// ":free", OpenCode Zen with "-free". They cost nothing.
+	if strings.HasSuffix(model, ":free") || (provider == "opencode" && strings.HasSuffix(model, "-free")) {
+		return Price{}, true
 	}
 	if vendor, name, ok := strings.Cut(model, "/"); ok && provider == "openrouter" {
 		if p, ok := table[vendor][name]; ok {

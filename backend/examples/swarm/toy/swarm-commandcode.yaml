@@ -1,0 +1,42 @@
+# The toy swarm with Command Code on one of its free models. It needs a
+# Command Code account (free) and its API key, stored as a tenant secret:
+# the gateway holds it, the sandbox only ever sees a per-trial gateway key.
+#
+#   ./examples/swarm/toy/make-repo.sh
+#   docker build -t agent-orch-commandcode:latest docker/commandcode-agent
+#   go run ./cmd/orch admin set-secret <tenant> COMMAND_CODE_API_KEY < key.txt
+#   go run ./cmd/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
+#
+# Free models end in :free (flint-v1.1:free, beam-contributor:free, ...);
+# Command Code's pricing page lists the current ones and their daily
+# limits. Paid models spend the account's credits; add their prices to
+# internal/gateway/pricing.yaml to see costs in the report.
+version: 1
+kind: swarm
+name: toy-commandcode
+description: Command Code (free model) against the toy repo.
+
+target:
+  repo: /tmp/agent-orch-toy-repo
+  commit: vulnerable
+  fixed_commit: fixed
+
+runtime:
+  name: commandcode
+  image: agent-orch-commandcode:latest
+  env:
+    CMD_MAX_TURNS: "40"
+
+model: flint-v1.1:free
+scopes: [path-traversal, injection]
+replicas: 2
+
+verify:
+  timeout: 15m
+
+limits:
+  timeout: 15m
+  max_concurrency: 4
+
+sandbox:
+  network: gateway-only

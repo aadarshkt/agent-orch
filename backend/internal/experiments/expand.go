@@ -132,11 +132,13 @@ type fingerprintInput struct {
 	Params  map[string]any    `json:"params"`
 	Seed    int               `json:"seed"`
 	Timeout float64           `json:"timeout"`
+	// omitempty: tasks without files keep the fingerprints they had.
+	Files map[string]string `json:"files,omitempty"`
 }
 
 // Fingerprint is the hex SHA-256 of what determines the trial's behaviour.
 //
-// In: task content (prompt, repo, setup, check), runtime image (digest when
+// In: task content (prompt, repo, setup, check, files), runtime image (digest when
 // known, else the tag), command, env, model, params, seed, timeout.
 // Out: anything that doesn't change behaviour (agent display name,
 // experiment name, ids, timestamps).
@@ -161,6 +163,7 @@ func Fingerprint(plan TrialPlan, task config.TaskSpec) string {
 		Params:  orEmptyMap(plan.Params),
 		Seed:    plan.Seed,
 		Timeout: float64(plan.Timeout),
+		Files:   task.Files,
 	})
 }
 

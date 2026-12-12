@@ -17,7 +17,7 @@
 #
 # Requirements:
 #   - Docker (for Postgres)            OR  a local Postgres on port 5433
-#   - Go 1.26+
+#   - Go 1.26+ (or Docker: dev.sh then builds the backend in a container)
 #   - Node.js 18+
 # =============================================================================
 
@@ -158,14 +158,25 @@ wait_for_postgres() {
 build_backend() {
   log "Building the Go backend…"
 
-  if ! command -v go &>/dev/null; then
-    err "Go is not installed! Install Go 1.26+ (https://go.dev/dl/)."
-    exit 1
-  fi
-
   cd "$BACKEND_DIR"
   # api, gateway, runner and the orch CLI, all into backend/bin.
-  go build -o bin/ ./cmd/...
+  if command -v go &>/dev/null; then
+    go build -o bin/ ./cmd/...
+  elif command -v docker &>/dev/null; then
+    # No local Go: build static Linux binaries in the official image (the
+    # module and build caches live in a named volume, so reruns are quick),
+    # then hand them back to this user.
+    warn "Go not found; building in the golang:1.26-alpine container (install Go 1.26+ to skip this)."
+    docker run --rm \
+      -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+      -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod \
+      -v agent-orch-gocache:/cache -v "$BACKEND_DIR:/src" -w /src \
+      golang:1.26-alpine \
+      sh -c "go build -o bin/ ./cmd/... && chown -R $(id -u):$(id -g) bin"
+  else
+    err "Neither Go nor Docker is installed! Install Go 1.26+ (https://go.dev/dl/)."
+    exit 1
+  fi
   ok "Backend built into backend/bin."
 }
 

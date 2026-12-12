@@ -27,6 +27,7 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/gitfetch"
 	"github.com/aadarshkt/agent-orch/backend/internal/graders"
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
+	"github.com/aadarshkt/agent-orch/backend/internal/swarm"
 	"github.com/aadarshkt/agent-orch/backend/internal/telemetry"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
@@ -88,6 +89,9 @@ type result struct {
 	exit   Exit
 	grades []graders.Result
 	files  []artifactFile
+	// What a swarm trial left for its swarm (findings, a PoC); nil for an
+	// ordinary trial.
+	swarm *swarm.Outputs
 }
 
 type artifactFile struct {
@@ -225,7 +229,30 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 		return t.stopped(ctx, res, "grade", context.Cause(ctx))
 	}
 	res.files = t.uploadArtifacts(ctx, sb)
+	res.swarm = t.collectSwarm(ctx, task, sb)
 	return res
+}
+
+// collectSwarm reads what a swarm phase keeps from the workspace (it is
+// deleted when execute returns); finish stores it with the outcome.
+func (t *trialRun) collectSwarm(ctx context.Context, task config.TaskSpec, sb sandbox.Sandbox) *swarm.Outputs {
+	swarmID, phase, err := swarm.PhaseOf(ctx, t.r.DB, t.trial.ExperimentID)
+	if err != nil {
+		t.note("swarm", map[string]any{"error": err.Error(), "level": "error"})
+		return nil
+	}
+	if phase != swarm.PhaseDiscover && phase != swarm.PhaseVerify {
+		return nil
+	}
+	out, warning := swarm.Collect(phase, swarmID, task.ID, sb.Dir(), sb.Collect)
+	data := map[string]any{"phase": phase, "findings": len(out.Findings), "poc_files": len(out.PoC)}
+	if warning != "" {
+		data["message"], data["level"] = warning, "warn"
+	} else {
+		data["message"] = fmt.Sprintf("swarm %s: %d findings, %d PoC files", phase, len(out.Findings), len(out.PoC))
+	}
+	t.note("swarm", data)
+	return out
 }
 
 // stopped turns an error from a sandbox run into the result: a cancelled
@@ -269,7 +296,10 @@ func (t *trialRun) finish(ctx, cleanupCtx context.Context, res result) error {
 		if err := insertGrades(cleanupCtx, tx, trial, res.grades); err != nil {
 			return err
 		}
-		return insertArtifacts(cleanupCtx, tx, trial, res.files)
+		if err := insertArtifacts(cleanupCtx, tx, trial, res.files); err != nil {
+			return err
+		}
+		return swarm.RecordOutputs(cleanupCtx, tx, trial, res.swarm)
 	})
 	if err != nil {
 		return fmt.Errorf("record outcome: %w", err)
@@ -396,6 +426,12 @@ func (t *trialRun) stage(sb sandbox.Sandbox, task config.TaskSpec) error {
 	}
 	if _, err := sb.StageBytes("out/.keep", nil); err != nil {
 		return err
+	}
+	// Task files (validated relative paths; StageBytes refuses escapes too).
+	for name, content := range task.Files {
+		if _, err := sb.StageBytes("task/files/"+name, []byte(content)); err != nil {
+			return err
+		}
 	}
 	if task.Repo == nil {
 		if _, err := sb.StageBytes("repo/.keep", nil); err != nil {

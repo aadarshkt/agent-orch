@@ -184,6 +184,29 @@ func (t *TaskSpec) validate(loc string, errs *fieldErrors) {
 	if t.Repo != nil {
 		t.Repo.validate(join(loc, "repo"), errs)
 	}
+	total := 0
+	for name, content := range t.Files {
+		if !validRelPath(name) {
+			errs.add(join(join(loc, "files"), name), "must be a relative path without '..' segments")
+		}
+		total += len(content)
+	}
+	if total > MaxTaskFilesBytes {
+		errs.add(join(loc, "files"), "files total %d bytes; the limit is %d", total, MaxTaskFilesBytes)
+	}
+}
+
+// validRelPath is a slash-separated relative path that stays where it is put.
+func validRelPath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Source) validate(loc string, errs *fieldErrors) {

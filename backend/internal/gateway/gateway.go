@@ -40,6 +40,19 @@ var Upstreams = map[string]string{
 	"anthropic":  "https://api.anthropic.com",
 	"openai":     "https://api.openai.com/v1",
 	"openrouter": "https://openrouter.ai/api/v1",
+	// OpenCode Zen: free and paid models behind one key, at
+	// /inference/<wire>/v1/... (opencode's own catalog says which wire).
+	"opencode": "https://opencode.ai",
+	// Command Code's own API, the one its CLI speaks (/v1/generate).
+	"commandcode": "https://api.commandcode.ai",
+}
+
+// DefaultProviderKeys are used when a tenant has no key of its own for a
+// provider. OpenCode Zen serves its free models to the key "public" (what
+// the opencode CLI itself sends without an account), so free models need
+// no setup; paid ones fail upstream until a real key is stored.
+var DefaultProviderKeys = map[string]string{
+	"opencode": "public",
 }
 
 // TrialAccess is what a valid gateway key unlocks.
@@ -79,10 +92,34 @@ const (
 	recordTimeout = 10 * time.Second
 )
 
+// Wire formats the gateway reads usage, stop reasons and tool calls from.
+const (
+	apiAnthropic   = "anthropic"   // Messages API
+	apiChat        = "chat"        // OpenAI chat completions
+	apiResponses   = "responses"   // OpenAI Responses API
+	apiCommandCode = "commandcode" // Command Code /v1/generate: NDJSON events
+)
+
 // route is one provider endpoint the gateway serves.
 type route struct {
 	provider string
 	path     string // appended to Upstreams[provider]
+	api      string // wire format; for a prefix route, set per request
+	// prefix: the request's {path...} is appended to path, and the wire
+	// format follows from how it ends (wireOf).
+	prefix bool
+}
+
+// wireOf guesses an endpoint's wire format from its path.
+func wireOf(path string) string {
+	switch {
+	case strings.HasSuffix(path, "/messages"):
+		return apiAnthropic
+	case strings.HasSuffix(path, "/responses"):
+		return apiResponses
+	default:
+		return apiChat
+	}
 }
 
 type gateway struct {
@@ -106,6 +143,12 @@ type seqCounter struct {
 //	POST /anthropic/v1/messages
 //	POST /openai/v1/chat/completions
 //	POST /openrouter/api/v1/chat/completions
+//	POST /opencode/inference/{path...}       OpenCode Zen (opencode CLI)
+//	POST /opencode/zen/{path...}
+//	POST /commandcode/v1/generate            Command Code (its CLI's protocol)
+//	GET  /commandcode/v1/{path...}           account lookups the CLI makes
+//	                                         first (whoami, credits); relayed,
+//	                                         not recorded as model calls
 //
 // Per request:
 //  1. Read the key from `x-api-key` (Anthropic) or `Authorization: Bearer`
@@ -127,9 +170,15 @@ func New(resolver KeyResolver, sink telemetry.Sink, upstream *http.Client) http.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "ready": true})
 	})
-	mux.Handle("POST /anthropic/v1/messages", g.proxy(route{"anthropic", "/v1/messages"}))
-	mux.Handle("POST /openai/v1/chat/completions", g.proxy(route{"openai", "/chat/completions"}))
-	mux.Handle("POST /openrouter/api/v1/chat/completions", g.proxy(route{"openrouter", "/chat/completions"}))
+	mux.Handle("POST /anthropic/v1/messages", g.proxy(route{provider: "anthropic", path: "/v1/messages", api: apiAnthropic}))
+	mux.Handle("POST /openai/v1/chat/completions", g.proxy(route{provider: "openai", path: "/chat/completions", api: apiChat}))
+	mux.Handle("POST /openrouter/api/v1/chat/completions", g.proxy(route{provider: "openrouter", path: "/chat/completions", api: apiChat}))
+	mux.Handle("POST /opencode/inference/{path...}", g.proxy(route{provider: "opencode", path: "/inference/", prefix: true}))
+	mux.Handle("POST /opencode/zen/{path...}", g.proxy(route{provider: "opencode", path: "/zen/", prefix: true}))
+	mux.Handle("POST /commandcode/v1/generate", g.proxy(route{provider: "commandcode", path: "/v1/generate", api: apiCommandCode}))
+	mux.Handle("GET /commandcode/v1/{path...}", g.relay("commandcode", "/v1/"))
+	// The rest of Command Code's API (telemetry, sharing, web search and
+	// fetch, cloud sandboxes) is not for a sandboxed agent: no route, 404.
 	return mux
 }
 
@@ -149,8 +198,13 @@ type call struct {
 	err        string
 }
 
-func (g *gateway) proxy(rt route) http.Handler {
+func (g *gateway) proxy(base route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rt := base
+		if rt.prefix {
+			rt.path += r.PathValue("path")
+			rt.api = wireOf(rt.path)
+		}
 		presented := presentedKey(r)
 		access, err := g.resolver.Resolve(r.Context(), presented)
 		if err != nil {
@@ -181,14 +235,14 @@ func (g *gateway) proxy(rt route) http.Handler {
 				fmt.Sprintf("this trial's budget of $%s is spent", access.BudgetUSD.Decimal.StringFixed(2)))
 			return
 		}
-		realKey := access.ProviderKeys[rt.provider]
+		realKey := providerKey(access, rt.provider)
 		if realKey == "" {
 			c.status, c.err = http.StatusForbidden, "no provider key configured"
 			providerError(w, rt.provider, http.StatusForbidden,
 				fmt.Sprintf("no %s API key is configured for this tenant", rt.provider))
 			return
 		}
-		if c.stream && rt.provider != "anthropic" {
+		if c.stream && rt.api == apiChat {
 			body = withStreamUsage(body)
 		}
 
@@ -199,11 +253,7 @@ func (g *gateway) proxy(rt route) http.Handler {
 			return
 		}
 		copyRequestHeaders(req.Header, r.Header, presented)
-		if rt.provider == "anthropic" {
-			req.Header.Set("x-api-key", realKey)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+realKey)
-		}
+		setKey(req.Header, rt.api, realKey)
 
 		resp, err := g.upstream.Do(req)
 		if err != nil {
@@ -214,11 +264,75 @@ func (g *gateway) proxy(rt route) http.Handler {
 		defer resp.Body.Close()
 		c.status = resp.StatusCode
 
-		if c.stream && resp.StatusCode == http.StatusOK && isEventStream(resp.Header) {
+		// Command Code streams NDJSON, whatever its content type says.
+		if c.stream && resp.StatusCode == http.StatusOK && (isEventStream(resp.Header) || rt.api == apiCommandCode) {
 			g.passStream(w, resp, c)
 			return
 		}
 		g.passBody(w, resp, c)
+	})
+}
+
+// providerKey is the real key for a provider: the tenant's, else the
+// provider's default (DefaultProviderKeys), else none.
+func providerKey(access *TrialAccess, provider string) string {
+	if key := access.ProviderKeys[provider]; key != "" {
+		return key
+	}
+	return DefaultProviderKeys[provider]
+}
+
+func setKey(h http.Header, api, key string) {
+	if api == apiAnthropic {
+		h.Set("x-api-key", key)
+	} else {
+		h.Set("Authorization", "Bearer "+key)
+	}
+}
+
+// relay forwards a GET under prefix to the provider with the real key
+// swapped in, without recording it: an agent's account lookups (Command
+// Code asks who it is and how many credits it has before its first model
+// call) are not model calls. The gateway key must still be live.
+func (g *gateway) relay(provider, prefix string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		presented := presentedKey(r)
+		access, err := g.resolver.Resolve(r.Context(), presented)
+		if err != nil {
+			slog.Error("resolve gateway key", "err", err)
+			providerError(w, provider, http.StatusServiceUnavailable, "gateway could not check the key; retry")
+			return
+		}
+		if access == nil {
+			providerError(w, provider, http.StatusUnauthorized, "invalid gateway key (unknown, revoked, or its trial has ended)")
+			return
+		}
+		realKey := providerKey(access, provider)
+		if realKey == "" {
+			providerError(w, provider, http.StatusForbidden, fmt.Sprintf("no %s API key is configured for this tenant", provider))
+			return
+		}
+		target := Upstreams[provider] + prefix + r.PathValue("path")
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			providerError(w, provider, http.StatusInternalServerError, "gateway error")
+			return
+		}
+		copyRequestHeaders(req.Header, r.Header, presented)
+		setKey(req.Header, apiChat, realKey)
+		resp, err := g.upstream.Do(req)
+		if err != nil {
+			slog.Warn("relay", "provider", provider, "err", redact(err.Error(), realKey))
+			providerError(w, provider, http.StatusBadGateway, "could not reach "+provider)
+			return
+		}
+		defer resp.Body.Close()
+		copyResponseHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, io.LimitReader(resp.Body, maxResponseBytes))
 	})
 }
 
@@ -247,7 +361,7 @@ func (g *gateway) record(reqCtx context.Context, c *call) {
 	cost := Cost(c.rt.provider, c.model, c.usage)
 	if c.reportedUS != nil {
 		cost = *c.reportedUS
-	} else if cost.IsZero() && c.usage.TotalInput()+c.usage.Output > 0 {
+	} else if _, priced := LookupPrice(c.rt.provider, c.model); !priced && c.usage.TotalInput()+c.usage.Output > 0 {
 		if c.err == "" {
 			c.err = "unpriced model: cost recorded as 0"
 		}
@@ -322,13 +436,21 @@ func presentedKey(r *http.Request) string {
 }
 
 // requestShape reads the model and the stream flag; a body that isn't JSON
-// is forwarded as is and the provider answers it.
+// is forwarded as is and the provider answers it. Command Code nests both
+// under "params".
 func requestShape(body []byte) (model string, stream bool) {
 	var req struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
+		Params struct {
+			Model  string `json:"model"`
+			Stream bool   `json:"stream"`
+		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &req)
+	if req.Model == "" && req.Params.Model != "" {
+		return req.Params.Model, req.Params.Stream
+	}
 	return req.Model, req.Stream
 }
 
@@ -375,8 +497,19 @@ func copyResponseHeaders(dst, src http.Header) {
 }
 
 // parseResponse reads usage, stop reason and tool calls from a whole
-// response body of either API shape.
+// response body of any of the wire formats.
 func parseResponse(c *call, raw []byte) {
+	switch c.rt.api {
+	case apiResponses:
+		parseResponsesBody(c, raw)
+		return
+	case apiCommandCode:
+		// Not streamed, but still NDJSON events.
+		p := newStreamParser(c)
+		p.feed(raw)
+		p.finish()
+		return
+	}
 	var resp struct {
 		Model      string `json:"model"`
 		StopReason string `json:"stop_reason"`
@@ -404,7 +537,7 @@ func parseResponse(c *call, raw []byte) {
 	if c.model == "" {
 		c.model = resp.Model
 	}
-	if c.rt.provider == "anthropic" {
+	if c.rt.api == apiAnthropic {
 		c.stopReason = resp.StopReason
 		for _, block := range resp.Content {
 			if block.Type == "tool_use" {
@@ -464,6 +597,78 @@ func addOpenAIUsage(c *call, raw json.RawMessage) {
 	}
 	cached := min(u.PromptTokensDetails.CachedTokens, u.PromptTokens)
 	c.usage = Usage{Input: u.PromptTokens - cached, Output: u.CompletionTokens, CacheRead: cached}
+	if u.Cost != nil {
+		cost := decimal.NewFromFloat(*u.Cost)
+		c.reportedUS = &cost
+	}
+}
+
+// parseResponsesBody reads a whole Responses API reply: usage, status, and
+// the function calls among its output items.
+func parseResponsesBody(c *call, raw []byte) {
+	var resp responsesReply
+	if json.Unmarshal(raw, &resp) != nil {
+		return
+	}
+	c.readResponsesReply(resp)
+}
+
+// responsesReply is the part of a Responses API response object the gateway
+// reads, in a whole reply and in the response.completed stream event.
+type responsesReply struct {
+	Model             string `json:"model"`
+	Status            string `json:"status"`
+	IncompleteDetails *struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
+	Output []responsesItem `json:"output"`
+	Usage  json.RawMessage `json:"usage"`
+	Error  json.RawMessage `json:"error"`
+}
+
+type responsesItem struct {
+	Type      string `json:"type"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+func (c *call) readResponsesReply(r responsesReply) {
+	if c.model == "" {
+		c.model = r.Model
+	}
+	c.stopReason = r.Status
+	if r.IncompleteDetails != nil && r.IncompleteDetails.Reason != "" {
+		c.stopReason = r.IncompleteDetails.Reason
+	}
+	if len(r.Error) > 0 && string(r.Error) != "null" {
+		c.err = "response error: " + preview(string(r.Error), errorPreview)
+	}
+	if len(c.toolCalls) == 0 {
+		for _, item := range r.Output {
+			if item.Type == "function_call" {
+				c.toolCalls = append(c.toolCalls, toolCall(item.Name, item.Arguments))
+			}
+		}
+	}
+	addResponsesUsage(c, r.Usage)
+}
+
+// addResponsesUsage reads a Responses API usage object. input_tokens
+// includes cached tokens, as in chat completions.
+func addResponsesUsage(c *call, raw json.RawMessage) {
+	var u struct {
+		InputTokens        int `json:"input_tokens"`
+		OutputTokens       int `json:"output_tokens"`
+		InputTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+		Cost *float64 `json:"cost"`
+	}
+	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &u) != nil {
+		return
+	}
+	cached := min(u.InputTokensDetails.CachedTokens, u.InputTokens)
+	c.usage = Usage{Input: u.InputTokens - cached, Output: u.OutputTokens, CacheRead: cached}
 	if u.Cost != nil {
 		cost := decimal.NewFromFloat(*u.Cost)
 		c.reportedUS = &cost

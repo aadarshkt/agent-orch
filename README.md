@@ -64,6 +64,7 @@ backend/
   internal/gateway/          LLM gateway and pricing
   internal/telemetry/        trace sink (events, model calls)
   internal/graders/          graders (command, more later)
+  internal/swarm/            security swarms: findings, dedup, phases, controller
   internal/api/              HTTP routes and response shapes
   internal/gitfetch/         task repos checked out at a ref
   internal/storage/          artifact store (local disk or S3)
@@ -120,6 +121,66 @@ go run ./cmd/orch logs <trial-id>
 
 Other commands: `orch status <experiment>`, `orch cancel <experiment>`,
 `orch admin set-limits <tenant> --monthly-budget 50 --max-concurrent 20`.
+
+## Security swarms
+
+The first goal in [docs/GOALS.md](docs/GOALS.md): many agents audit one
+repository at one commit, and every finding is checked with a proof of concept.
+A swarm is one YAML file (`kind: swarm`, see `backend/internal/config/swarm.go`)
+and runs as three ordinary experiments:
+
+1. **discover**: one task per scope (path traversal, injection, ...), each run
+   `replicas` times. Agents write `out/findings.json`.
+2. **verify**: findings are deduplicated (same file, same vulnerability class,
+   nearby lines), and one agent per distinct finding writes `out/poc/run.sh`,
+   which exits 0 only if the vulnerability triggers.
+3. **replay**: each PoC reruns with no model and no network, in a clean
+   checkout of `target.commit` and, when set, of `target.fixed_commit`.
+
+The report counts confirmed findings, false positives and cost per confirmed
+finding. With a `fixed_commit`, "known vulnerability found" means a confirmed
+PoC stops working at the fix.
+
+Try the whole pipeline for $0 with the model-free fake agent and a toy repo:
+
+```bash
+cd backend
+./examples/swarm/toy/make-repo.sh            # /tmp/agent-orch-toy-repo
+docker build -t agent-orch-swarm-fake:latest docker/swarm-fake-agent
+go run ./cmd/orch swarm run examples/swarm/toy/swarm.yaml --follow
+```
+
+Expected: 6 findings, 3 distinct, 1 confirmed (`toyfiles/store.py`), 2 false
+positives, known vulnerability found. Or open **Swarms → New swarm** in the
+web UI and start from the same preset.
+
+Real agents (images in `backend/docker/`, presets in the UI, examples in
+`backend/examples/swarm/toy/`). Every one reaches its models only through the
+gateway, so calls are traced and metered and real keys stay out of the sandbox:
+
+| Harness | Image | Free models | Key (tenant secret) |
+| --- | --- | --- | --- |
+| Claude Code | `claude-code-agent` | none | `ANTHROPIC_API_KEY` |
+| opencode | `opencode-agent` | `opencode/big-pickle`, `opencode/<id>-free` (OpenCode Zen) | none for free Zen models; `OPENCODE_API_KEY` for paid ones, `OPENROUTER_API_KEY` for `openrouter/...:free` |
+| Command Code | `commandcode-agent` | ids ending in `:free`, e.g. `flint-v1.1:free` | `COMMAND_CODE_API_KEY` (a free account's key) |
+
+```bash
+docker build -t agent-orch-opencode:latest docker/opencode-agent
+go run ./cmd/orch swarm run examples/swarm/toy/swarm-opencode.yaml --follow
+
+docker build -t agent-orch-commandcode:latest docker/commandcode-agent
+go run ./cmd/orch admin set-secret <tenant> COMMAND_CODE_API_KEY < key.txt
+go run ./cmd/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
+```
+
+The gateway itself has to reach the provider (opencode.ai, api.commandcode.ai,
+openrouter.ai); a corporate proxy that blocks one shows up as upstream 403s in
+the trial's model calls. A real target needs an image that extends the agent
+image with the repo's dependencies, because the sandbox can only reach the
+gateway.
+
+Other commands: `orch swarm status <id>`, `orch swarm report <id> [--json]`,
+`orch swarm cancel <id>`.
 
 ## Tests
 

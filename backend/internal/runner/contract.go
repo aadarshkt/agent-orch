@@ -23,12 +23,23 @@ package runner
 //	OPENAI_BASE_URL             these, so model traffic is observable without
 //	OPENAI_API_BASE             changing the agent
 //	OPENROUTER_BASE_URL
+//	OPENCODE_BASE_URL           the gateway's OpenCode Zen prefix; a harness
+//	                            appends /inference/openai/v1 (opencode config)
+//	COMMANDCODE_API_URL         the gateway's Command Code prefix; the CLI
+//	                            honours it with COMMANDCODE_SANDBOX=true
 //	ANTHROPIC_API_KEY           all set to the per-trial gateway key (gk_...),
 //	OPENAI_API_KEY              never to a real provider key: a leaked
 //	OPENROUTER_API_KEY          sandbox key dies with the trial
+//	OPENCODE_API_KEY
+//	COMMAND_CODE_API_KEY
 //
 // Exit code 0 means the agent believes it finished; graders decide whether
 // it actually succeeded.
+//
+// Swarm trials (internal/swarm) add two outputs, and SWARM_PHASE says which
+// applies: discovery writes out/findings.json, verification writes
+// out/poc/run.sh (exit 0 only if the vulnerability triggers). Task files,
+// such as a replayed PoC, are staged under /workspace/task/files/.
 
 import "strings"
 
@@ -62,6 +73,10 @@ var Providers = map[string]ProviderEnv{
 	"anthropic":  {[]string{"ANTHROPIC_BASE_URL"}, []string{"ANTHROPIC_API_KEY"}, "/anthropic"},
 	"openai":     {[]string{"OPENAI_BASE_URL", "OPENAI_API_BASE"}, []string{"OPENAI_API_KEY"}, "/openai/v1"},
 	"openrouter": {[]string{"OPENROUTER_BASE_URL"}, []string{"OPENROUTER_API_KEY"}, "/openrouter/api/v1"},
+	// Not standard SDK variables: the opencode and Command Code harnesses
+	// (docker/opencode-agent, docker/commandcode-agent) read these.
+	"opencode":    {[]string{"OPENCODE_BASE_URL"}, []string{"OPENCODE_API_KEY"}, "/opencode"},
+	"commandcode": {[]string{"COMMANDCODE_API_URL"}, []string{"COMMAND_CODE_API_KEY"}, "/commandcode"},
 }
 
 // HarnessEnv is the full environment for one trial's sandbox.

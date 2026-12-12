@@ -37,3 +37,12 @@ anthropic:
 openrouter: {}
 
 openai: {}
+
+# OpenCode Zen (the opencode CLI's provider). Ids ending in -free cost 0
+# without an entry here; so do Command Code and OpenRouter ids ending in
+# :free. Add paid Zen or Command Code models here to have them costed
+# (prices: opencode.ai/docs/zen, commandcode.ai/docs/resources/pricing-limits).
+opencode:
+  big-pickle: {input: 0, output: 0}
+
+commandcode: {}

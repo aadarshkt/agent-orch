@@ -21,6 +21,7 @@ import (
 
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
 	"github.com/aadarshkt/agent-orch/backend/internal/experiments"
+	"github.com/aadarshkt/agent-orch/backend/internal/swarm"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 	"github.com/aadarshkt/agent-orch/backend/internal/todo"
 )
@@ -51,6 +52,13 @@ func New(pool *pgxpool.Pool) http.Handler {
 	mux.Handle("GET /trials/{id}/events", s.authed("", s.streamEvents))
 
 	mux.Handle("GET /fleet", s.authed("", s.fleet))
+
+	mux.Handle("POST /swarms", s.authed("member", s.createSwarm))
+	mux.Handle("GET /swarms", s.authed("", s.listSwarms))
+	mux.Handle("GET /swarms/{id}", s.authed("", s.getSwarm))
+	mux.Handle("GET /swarms/{id}/findings", s.authed("", s.listSwarmFindings))
+	mux.Handle("GET /swarms/{id}/groups/{gid}", s.authed("", s.getSwarmGroup))
+	mux.Handle("POST /swarms/{id}/cancel", s.authed("member", s.cancelSwarm))
 
 	return withCORS(corsFromEnv(), recoverNotBuilt(mux))
 }
@@ -107,6 +115,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSON(w, http.StatusForbidden, detail("your role does not allow this"))
 	case errors.Is(err, tenancy.ErrQuotaExceeded):
 		writeJSON(w, http.StatusTooManyRequests, detail(err.Error()))
+	case errors.Is(err, swarm.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, detail("not found"))
 	case errors.As(err, &cfgErr), errors.Is(err, experiments.ErrInvalid):
 		writeJSON(w, http.StatusUnprocessableEntity, detail(err.Error()))
 	case errors.As(err, &httpErr):

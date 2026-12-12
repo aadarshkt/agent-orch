@@ -26,7 +26,7 @@ const (
 func TestEnvPointsEveryProviderAtTheGateway(t *testing.T) {
 	defer spectest.Guard(t)
 	env := runner.HarnessEnv(gatewayURL, trialKey, "claude-x", `{"t": 0}`, map[string]string{})
-	for _, name := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"} {
+	for _, name := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "OPENCODE_API_KEY", "COMMAND_CODE_API_KEY"} {
 		if env[name] != trialKey {
 			t.Errorf("%s = %q", name, env[name])
 		}
@@ -36,6 +36,8 @@ func TestEnvPointsEveryProviderAtTheGateway(t *testing.T) {
 		"OPENAI_BASE_URL":     gatewayURL + "/openai/v1",
 		"OPENAI_API_BASE":     gatewayURL + "/openai/v1",
 		"OPENROUTER_BASE_URL": gatewayURL + "/openrouter/api/v1",
+		"OPENCODE_BASE_URL":   gatewayURL + "/opencode",
+		"COMMANDCODE_API_URL": gatewayURL + "/commandcode",
 		"AGENT_MODEL":         "claude-x",
 	}
 	for name, want := range runner.PathEnv {

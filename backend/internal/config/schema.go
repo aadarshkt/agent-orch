@@ -122,7 +122,15 @@ type TaskSpec struct {
 	Check    []string       `json:"check"`
 	Timeout  *Seconds       `json:"timeout"`
 	Metadata map[string]any `json:"metadata"`
+	// Files are staged under /workspace/task/files/<path> before the agent
+	// runs (small text files only: see MaxTaskFilesBytes). A swarm's replay
+	// trials carry their proof-of-concept this way. omitempty keeps the
+	// hash of a task without files what it was before files existed.
+	Files map[string]string `json:"files,omitempty"`
 }
+
+// MaxTaskFilesBytes caps the total size of a task's Files.
+const MaxTaskFilesBytes = 1 << 20
 
 var taskIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 

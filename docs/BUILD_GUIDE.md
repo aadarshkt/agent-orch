@@ -463,8 +463,19 @@ them in mind.
   `sandbox.Provider`.
 - **ClickHouse** behind `telemetry.Sink`, once measurements show Postgres is the
   limit.
-- **Security swarm mode:** findings as first-class records, dedupe across
-  agents, a verification trial that reproduces each finding's PoC.
+- **Security swarm mode:** built (2026-12-10), see `internal/swarm` and the
+  README. Findings and finding groups are rows; dedup is deterministic
+  (file + CWE family + nearby lines); each group gets a verification trial
+  whose PoC is replayed without a model at the vulnerable and fixed commits.
+  Harnesses: Claude Code, opencode and Command Code (the last two for free
+  models). The gateway proxies OpenCode Zen (`/opencode/inference/...`,
+  chat completions and the Responses API, key "public" for free models when
+  the tenant has none) and Command Code's own CLI protocol
+  (`POST /commandcode/v1/generate`, NDJSON, plus relayed account GETs; the
+  CLI is pointed there with `COMMANDCODE_SANDBOX=true` +
+  `COMMANDCODE_API_URL`, which is undocumented, so the image pins the CLI
+  version). Next: real benchmark targets (2-3 known, fixed Python CVEs),
+  then LLM-assisted dedup once runs show what the simple one misses.
 - **Deploy split:** the API no longer runs containers, so the compose file's
   Docker socket mount moves from the API service to dedicated runner hosts.
 

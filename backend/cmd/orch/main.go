@@ -84,7 +84,7 @@ func rootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(validateCmd(), runCmd(), statusCmd(), cancelCmd(), logsCmd(), compareCmd(), adminCmd())
+	root.AddCommand(validateCmd(), runCmd(), swarmCmd(), statusCmd(), cancelCmd(), logsCmd(), compareCmd(), adminCmd())
 	return root
 }
 
@@ -107,10 +107,21 @@ func load(path string) (*config.ExperimentSpec, []config.TaskSpec, error) {
 
 func validateCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "validate <experiment.yaml>",
-		Short: "Check an experiment file and its tasks without submitting anything",
+		Use:   "validate <experiment.yaml | swarm.yaml>",
+		Short: "Check an experiment (or swarm) file without submitting anything",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if _, sw, err := config.LoadAny(args[0]); err != nil {
+				return err
+			} else if sw != nil {
+				out := cmd.OutOrStdout()
+				fmt.Fprintf(out, "swarm %s\n", sw)
+				fmt.Fprintf(out, "%d discovery trials, then one verification trial per distinct finding\n", sw.DiscoveryTrials())
+				if sw.Budget.PerTrialUSD != nil {
+					fmt.Fprintf(out, "worst-case discovery cost: $%s\n", money(float64(sw.DiscoveryTrials())**sw.Budget.PerTrialUSD))
+				}
+				return nil
+			}
 			spec, tasks, err := load(args[0])
 			if err != nil {
 				return err
@@ -185,6 +196,10 @@ func statusCmd() *cobra.Command {
 // runExperiment validates locally, submits, and with follow polls until
 // every trial has finished.
 func runExperiment(cmd *cobra.Command, path string, follow bool) error {
+	// A swarm file passed to `orch run` runs as a swarm.
+	if _, sw, err := config.LoadAny(path); err == nil && sw != nil {
+		return runSwarm(cmd, sw, follow)
+	}
 	spec, tasks, err := load(path)
 	if err != nil {
 		return err

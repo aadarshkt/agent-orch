@@ -17,6 +17,7 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/api"
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
 	"github.com/aadarshkt/agent-orch/backend/internal/serve"
+	"github.com/aadarshkt/agent-orch/backend/internal/swarm"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
 
@@ -45,5 +46,10 @@ func run(ctx context.Context, addr string) error {
 		return err
 	}
 	defer pool.Close()
+	// Swarms move to their next phase from here; SWARM_CONTROLLER=0 turns
+	// that off for an API replica that shouldn't (any number may run it).
+	if os.Getenv("SWARM_CONTROLLER") != "0" {
+		go (&swarm.Controller{DB: pool}).Run(ctx)
+	}
 	return serve.Run(ctx, "api", addr, api.New(pool))
 }

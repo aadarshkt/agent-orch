@@ -159,3 +159,104 @@ export interface Fleet {
   runners: RunnerInfo[];
   counts: StatusCounts;
 }
+
+/* ── Swarms (backend/internal/swarm/report.go) ───────────────────────── */
+
+export type SwarmPhase = 'discover' | 'verify' | 'replay' | 'done' | 'failed' | 'cancelled';
+
+export type Verdict =
+  | 'pending'
+  | 'no_poc'
+  | 'replay_error'
+  | 'not_reproduced'
+  | 'confirmed'
+  | 'confirmed_not_fix';
+
+export interface SwarmSummary {
+  id: string;
+  name: string;
+  phase: SwarmPhase;
+  error: string | null;
+  repo: string;
+  commit: string;
+  fixed_commit: string;
+  created_at: string;
+  finished_at: string | null;
+  findings: number;
+  group_count: number;
+  confirmed: number;
+  cost_usd: number;
+}
+
+export interface SwarmPhaseExperiment {
+  phase: string;
+  id: string;
+  status: string;
+  trials: number;
+  active: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  cost_usd: number;
+}
+
+export interface SwarmStats {
+  findings: number;
+  groups: number;
+  with_poc: number;
+  confirmed: number;
+  false_positives: number | null;
+  known_vuln_found: boolean | null;
+  cost_usd: number;
+  cost_per_confirmed_usd: number | null;
+}
+
+export interface FindingGroup {
+  id: string;
+  title: string;
+  cwe: string;
+  severity: string;
+  file: string;
+  line_start: number | null;
+  line_end: number | null;
+  description: string;
+  reports: number;
+  scopes: string[];
+  poc_files: string[];
+  verify_trial_id: string | null;
+  vuln_replay_trial_id: string | null;
+  fixed_replay_trial_id: string | null;
+  confirmed: boolean | null;
+  fixed_replay_passed: boolean | null;
+  verdict: Verdict;
+  cost_usd: number;
+}
+
+export interface SwarmDetail extends SwarmSummary {
+  spec: Record<string, unknown>;
+  experiments: SwarmPhaseExperiment[];
+  stats: SwarmStats;
+  groups: FindingGroup[];
+}
+
+export interface SwarmFinding {
+  id: string;
+  trial_id: string;
+  group_id: string | null;
+  scope: string;
+  title: string;
+  cwe: string;
+  severity: string;
+  file: string;
+  line_start: number | null;
+  line_end: number | null;
+  description: string;
+  evidence: string;
+  poc_hint: string;
+}
+
+export interface FindingGroupDetail {
+  group: FindingGroup;
+  poc: Record<string, string>;
+  findings: SwarmFinding[];
+}
