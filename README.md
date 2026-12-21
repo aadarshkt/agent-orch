@@ -164,7 +164,7 @@ gateway, so calls are traced and metered and real keys stay out of the sandbox:
 | --- | --- | --- | --- |
 | Claude Code | `claude-code-agent` | none | `ANTHROPIC_API_KEY` |
 | opencode | `opencode-agent` | `opencode/big-pickle`, `opencode/<id>-free` (OpenCode Zen) | none for free Zen models; `OPENCODE_API_KEY` for paid ones, `OPENROUTER_API_KEY` for `openrouter/...:free` |
-| Command Code | `commandcode-agent` | ids ending in `:free`, e.g. `flint-v1.1:free` | `COMMAND_CODE_API_KEY` (the account needs $1 of credits, even for free models) |
+| Command Code | `commandcode-agent` | ids ending in `:free`, e.g. `beam-contributor:free` | `COMMAND_CODE_API_KEY` (the account needs $1 of credits, even for free models) |
 
 ```bash
 docker build -t agent-orch-opencode:latest docker/opencode-agent

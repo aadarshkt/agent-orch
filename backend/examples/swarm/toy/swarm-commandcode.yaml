@@ -7,7 +7,7 @@
 #   go run ./cmd/orch admin set-secret <tenant> COMMAND_CODE_API_KEY < key.txt
 #   go run ./cmd/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
 #
-# Free models end in :free (flint-v1.1:free, beam-contributor:free, ...);
+# Free models end in :free (beam-contributor:free, glyph-cluster:free, ...);
 # Command Code's pricing page lists the current ones and their daily
 # limits. Paid models spend the account's credits; add their prices to
 # internal/gateway/pricing.yaml to see costs in the report.
@@ -27,7 +27,7 @@ runtime:
   env:
     CMD_MAX_TURNS: "40"
 
-model: flint-v1.1:free
+model: beam-contributor:free
 scopes: [path-traversal, injection]
 replicas: 2
 

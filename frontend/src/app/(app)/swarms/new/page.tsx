@@ -117,7 +117,7 @@ sandbox:
   {
     id: 'toy-commandcode',
     title: 'Toy repo, Command Code (free)',
-    blurb: 'Command Code on a free model. Needs the commandcode image and a COMMAND_CODE_API_KEY tenant secret (a free account).',
+    blurb: 'Command Code on a free model. Needs the commandcode image and a COMMAND_CODE_API_KEY tenant secret (the account needs $1 of credits, though the model is free).',
     yaml: `version: 1
 kind: swarm
 name: toy-commandcode
@@ -134,8 +134,8 @@ runtime:
   env:
     CMD_MAX_TURNS: "40"
 
-# Free models end in :free (flint-v1.1:free, beam-contributor:free, ...).
-model: flint-v1.1:free
+# Free models end in :free (beam-contributor:free, glyph-cluster:free, ...).
+model: beam-contributor:free
 scopes: [path-traversal, injection]
 replicas: 2
 

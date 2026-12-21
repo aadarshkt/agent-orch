@@ -74,7 +74,9 @@ docker build -t agent-orch-commandcode:latest docker/commandcode-agent
 ./bin/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
 ```
 
-Flint takes 4 to 15 minutes per discovery agent. On Apple Silicon, add
+The whole run takes about 4 minutes on Beam, the default. Of the free models it
+was the fastest and most reliable in a small test on 2026-12-21; Glyph Cluster
+(`glyph-cluster:free`) came second, and Flint 1.1 often ran out of time. On Apple Silicon, add
 `--platform linux/amd64` to each `docker build`.
 
 ### If you are stuck with snap Docker
@@ -91,8 +93,8 @@ The first line weakens the sandbox; the README's "Known security gaps" says how.
 
 ### When something goes wrong
 
-- **0 findings:** look at `failed` on the report's `discover` line. A swarm
-  whose trials all failed still ends as `done`.
+- **`failed`, or a `WARNING` in the report:** some or all agents crashed or ran
+  out of time, so "0 findings" there doesn't mean the code is clean.
 - **Why a trial failed:** `./bin/orch logs <trial-id>`, or its page in the UI.
 - **The relay:** `backend/scripts/gateway-network.sh check` must reach the
   gateway and fail to reach the internet.
@@ -100,15 +102,13 @@ The first line weakens the sandbox; the README's "Known security gaps" says how.
 ## Where the work stands
 
 - The pipeline works end to end with the fake agent.
-- With a real model (Command Code, Flint 1.1), discovery works. The first run
-  lost its results to two runner bugs, now fixed. **No real-model run had
-  finished the verify and replay phases when this was written.**
+- It also works end to end with a real model (Command Code, Beam, 2026-12-21):
+  the planted path traversal is found, confirmed and gone at the fix, with no
+  false positives.
 - No real open-source project has been audited yet.
 
 Known problems:
 
-- A swarm whose trials all failed is marked `done` (`afterDiscover` in
-  `backend/internal/swarm/service.go`).
 - `TestRefusesSocketAndItsParents` fails on Linux: `CheckMountSource` allows
   `/var`. It doesn't expose the Docker socket, but should be refused.
 - "Confirmed" means the agent's own PoC exited 0. Without a `fixed_commit`
