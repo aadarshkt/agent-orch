@@ -30,6 +30,7 @@ for a in "$@"; do
   if [ "$prev" = "-v" ]; then ws="${a%%:/workspace}"; fi
   prev="$a"
 done
+case "$*" in *"rm -rf /workspace/"*) chmod -R u+rwx "$ws"; exit 0;; esac
 echo "line one"
 echo "line two" >&2
 if [ -n "$FAKE_WRITE" ]; then
@@ -124,6 +125,7 @@ func unsetEnv(t *testing.T, names ...string) {
 // ── docker run arguments ─────────────────────────────────────────────────
 
 func TestHardeningFlags(t *testing.T) {
+	unsetEnv(t, "SANDBOX_NO_NEW_PRIVILEGES")
 	f := setup(t)
 	args := runArgs(t, f.create(t, CreateOptions{}), "run", "--fast")
 	for _, want := range []string{"--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256"} {
@@ -133,6 +135,21 @@ func TestHardeningFlags(t *testing.T) {
 	}
 	if slices.Contains(args, "--privileged") {
 		t.Error("--privileged must never appear")
+	}
+}
+
+func TestNoNewPrivilegesOptOut(t *testing.T) {
+	const flag = "--security-opt=no-new-privileges"
+	f := setup(t)
+	for value, want := range map[string]bool{"": true, "true": true, "0": true, "false": false} {
+		t.Setenv("SANDBOX_NO_NEW_PRIVILEGES", value)
+		args := runArgs(t, f.create(t, CreateOptions{}), "run")
+		if got := slices.Contains(args, flag); got != want {
+			t.Errorf("SANDBOX_NO_NEW_PRIVILEGES=%q: flag present = %v, want %v", value, got, want)
+		}
+		if !slices.Contains(args, "--cap-drop=ALL") {
+			t.Errorf("SANDBOX_NO_NEW_PRIVILEGES=%q lost --cap-drop=ALL", value)
+		}
 	}
 }
 
@@ -345,6 +362,56 @@ func TestDestroyIsIdempotent(t *testing.T) {
 	if got := f.calls(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %v", got)
 	}
+}
+
+// An agent running as root leaves directories the runner's user can't empty.
+// A read-only directory fails the same way without needing root.
+func TestUndeletableWorkspacesAreWipedInAContainer(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can delete anything")
+	}
+	lock := func(f *fixture) {
+		dir := filepath.Join(f.workspace, "repo", "agent-made")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	}
+	wiped := func(f *fixture) {
+		t.Helper()
+		calls := f.calls(t)
+		if len(calls) != 1 || !slices.Contains(calls[0], "--cap-drop=ALL") || after(calls[0], "--network") != "none" {
+			t.Fatalf("calls = %v, want one hardened, offline wipe", calls)
+		}
+	}
+
+	t.Run("purge", func(t *testing.T) {
+		f := setup(t)
+		sb := f.create(t, CreateOptions{})
+		lock(f)
+		if err := sb.Purge(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(f.workspace); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("workspace still there: %v", err)
+		}
+		wiped(f)
+	})
+	t.Run("retry", func(t *testing.T) {
+		f := setup(t)
+		lock(f)
+		f.create(t, CreateOptions{})
+		if left, _ := os.ReadDir(f.workspace); len(left) != 0 {
+			t.Fatalf("left behind: %v", left)
+		}
+		wiped(f)
+	})
 }
 
 func TestRunCanCollectWhatTheAgentWrote(t *testing.T) {

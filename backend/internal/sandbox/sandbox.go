@@ -65,6 +65,9 @@ type Sandbox interface {
 	Collect(patterns []string) ([]string, error)
 	// Destroy stops and removes the sandbox. Safe to call more than once.
 	Destroy(ctx context.Context) error
+	// Purge deletes the workspace and everything the sandboxed process left
+	// in it. Call it after Destroy, once the outputs are collected.
+	Purge(ctx context.Context) error
 }
 
 // CreateOptions describes a sandbox to prepare.

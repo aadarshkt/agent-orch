@@ -46,6 +46,7 @@ func (f *fakeSandbox) Run(ctx context.Context, command []string, timeout time.Du
 		<-ctx.Done()
 		return sandbox.Result{}, ctx.Err()
 	}
+	time.Sleep(f.p.agentDelay)
 	if onOutput != nil {
 		onOutput("hello from the agent")
 	}
@@ -54,6 +55,8 @@ func (f *fakeSandbox) Run(ctx context.Context, command []string, timeout time.Du
 	}
 	return sandbox.Result{ExitCode: f.p.agentExit}, nil
 }
+
+func (f *fakeSandbox) Purge(context.Context) error { return os.RemoveAll(f.Root) }
 
 func (f *fakeSandbox) Destroy(context.Context) error {
 	f.p.mu.Lock()
@@ -66,6 +69,7 @@ type fakeProvider struct {
 	mu          sync.Mutex
 	agentExit   int
 	agentBlocks bool
+	agentDelay  time.Duration
 	createErr   error
 	commands    [][]string
 	destroyed   int
@@ -202,6 +206,25 @@ func TestRunTrialEndToEnd(t *testing.T) {
 	_ = f.pool.QueryRow(ctx, `SELECT status FROM experiments WHERE id = $1`, f.exp.ID).Scan(&status)
 	if status != "running" && status != "finished" {
 		t.Fatalf("experiment status %q", status)
+	}
+}
+
+// The cleanup clock must start when the agent is done, not with the trial.
+func TestAnAgentSlowerThanTheCleanupTimeoutKeepsItsResults(t *testing.T) {
+	old := cleanupTimeout
+	cleanupTimeout = time.Second
+	t.Cleanup(func() { cleanupTimeout = old })
+	f := setup(t, &fakeProvider{agentDelay: 1500 * time.Millisecond})
+	trial := f.claimOne(t)
+	if err := f.runner.RunTrial(context.Background(), trial); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := f.pool.QueryRow(context.Background(), `SELECT status FROM trials WHERE id = $1`, trial.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "succeeded" {
+		t.Fatalf("status = %s, want succeeded", status)
 	}
 }
 

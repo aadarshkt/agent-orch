@@ -41,10 +41,19 @@ const (
 	maxArtifacts     = 200
 	maxArtifactBytes = 50 << 20
 	maxArtifactTotal = 200 << 20
-	// cleanupTimeout bounds the deferred cleanup (complete, revoke,
-	// destroy, flush), which runs even after the trial's context is gone.
-	cleanupTimeout = 2 * time.Minute
 )
+
+// cleanupTimeout bounds each cleanup step (complete, revoke, destroy,
+// flush). A variable only so tests can shorten it.
+var cleanupTimeout = 2 * time.Minute
+
+// cleanupContext is for one cleanup step, which must run even when the
+// trial's context is gone. Make it when the step starts, never earlier: a
+// clock started with the trial runs out under any agent slower than it, and
+// the trial's results are lost.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
 
 // trialRun is one RunTrial's state.
 type trialRun struct {
@@ -60,9 +69,9 @@ type trialRun struct {
 // recorded in the database either way.
 func (r *Runner) RunTrial(ctx context.Context, trial db.Trial) (err error) {
 	t := &trialRun{r: r, trial: trial}
-	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancelCleanup()
 	defer func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
 		if flushErr := r.Sink.Flush(cleanupCtx); flushErr != nil {
 			slog.Warn("flush trace", "trial", trial.ID, "err", flushErr)
 		}
@@ -80,8 +89,8 @@ func (r *Runner) RunTrial(ctx context.Context, trial db.Trial) (err error) {
 	}
 	t.status("running", map[string]any{"attempt": trial.Attempts, "runner": r.Config.RunnerID})
 
-	res := t.execute(ctx, cleanupCtx, started)
-	return t.finish(ctx, cleanupCtx, res)
+	res := t.execute(ctx, started)
+	return t.finish(ctx, res)
 }
 
 // result is what execute learned.
@@ -102,7 +111,7 @@ type artifactFile struct {
 // execute does everything between "running" and the final outcome. Every
 // failure becomes part of the result (an Exit with SandboxError) instead of
 // an early return, so finish always runs.
-func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (res result) {
+func (t *trialRun) execute(ctx context.Context, started time.Time) (res result) {
 	r, trial := t.r, t.trial
 	fail := func(stage string, err error) result {
 		res.exit.SandboxError = fmt.Sprintf("%s: %v", stage, err)
@@ -118,7 +127,11 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 	if err != nil {
 		return fail("issue gateway key", err)
 	}
-	defer t.revokeGatewayKeys(cleanupCtx)
+	defer func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		t.revokeGatewayKeys(cleanupCtx)
+	}()
 
 	trialDir := filepath.Join(r.Config.WorkspaceRoot, trial.ID.String())
 	if err := os.MkdirAll(trialDir, 0o700); err != nil {
@@ -168,8 +181,15 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 		return fail("create sandbox", err)
 	}
 	defer func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
 		if err := sb.Destroy(cleanupCtx); err != nil {
 			slog.Warn("destroy sandbox", "trial", trial.ID, "err", err)
+		}
+		if !r.Config.KeepWorkspaces {
+			if err := sb.Purge(cleanupCtx); err != nil {
+				slog.Warn("delete workspace", "trial", trial.ID, "err", err)
+			}
 		}
 	}()
 
@@ -269,7 +289,9 @@ func (t *trialRun) stopped(ctx context.Context, res result, stage string, err er
 // finish records the outcome. Grades, the score, artifacts and the trial's
 // final status go in one transaction behind Complete's fence: a runner that
 // lost its lease writes none of them.
-func (t *trialRun) finish(ctx, cleanupCtx context.Context, res result) error {
+func (t *trialRun) finish(ctx context.Context, res result) error {
+	cleanupCtx, cancel := cleanupContext(ctx)
+	defer cancel()
 	r, trial := t.r, t.trial
 	outcome := Classify(res.exit)
 	if ctx.Err() != nil {

@@ -45,6 +45,7 @@ import (
 //     what was checked out.
 type scriptedSandbox struct{ sandbox.Workspace }
 
+func (s *scriptedSandbox) Purge(context.Context) error   { return os.RemoveAll(s.Root) }
 func (s *scriptedSandbox) Destroy(context.Context) error { return nil }
 
 func (s *scriptedSandbox) file(rel string) string {

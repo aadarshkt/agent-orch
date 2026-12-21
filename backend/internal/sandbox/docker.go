@@ -6,6 +6,7 @@ package sandbox
 //
 //	--cap-drop=ALL                      no Linux capabilities, even as root
 //	--security-opt=no-new-privileges    setuid binaries can't raise privileges
+//	                                    (off with SANDBOX_NO_NEW_PRIVILEGES=false)
 //	--pids-limit=256                    a fork bomb hits a wall, not the host
 //	--memory / --memory-swap / --cpus   bounded resources, swap included
 //	-v <workspace>:/workspace           the only host path it can see
@@ -48,12 +49,21 @@ import (
 const (
 	DefaultPidsLimit   = 256
 	ContainerWorkspace = "/workspace"
+	// wipeTimeout bounds deleting an earlier attempt's workspace.
+	wipeTimeout = 2 * time.Minute
 )
 
 // HardeningFlags go on every `docker run`.
-var HardeningFlags = []string{
-	"--cap-drop=ALL",
-	"--security-opt=no-new-privileges",
+//
+// SANDBOX_NO_NEW_PRIVILEGES=false drops no-new-privileges, for hosts running
+// snap-packaged Docker, where no container can start with it. Any other
+// value keeps it. See "Known security gaps" in the README.
+func HardeningFlags() []string {
+	flags := []string{"--cap-drop=ALL"}
+	if os.Getenv("SANDBOX_NO_NEW_PRIVILEGES") != "false" {
+		flags = append(flags, "--security-opt=no-new-privileges")
+	}
+	return flags
 }
 
 func defaultMemory() string { return envOr("SANDBOX_DEFAULT_MEMORY", "4g") }
@@ -140,7 +150,7 @@ func (s *DockerSandbox) RunArgs(command []string) ([]string, error) {
 	if s.Platform != "" {
 		args = append(args, "--platform", s.Platform)
 	}
-	args = append(args, HardeningFlags...)
+	args = append(args, HardeningFlags()...)
 	args = append(args, fmt.Sprintf("--pids-limit=%d", s.PidsLimit))
 	args = append(args, "--cpus", s.CPUs)
 	// Swap equal to memory means no swap on top: the limit is the limit.
@@ -269,6 +279,42 @@ func (s *DockerSandbox) Destroy(ctx context.Context) error {
 	return nil
 }
 
+// Purge deletes the workspace.
+func (s *DockerSandbox) Purge(ctx context.Context) error {
+	return s.wipe(ctx)
+}
+
+// wipe removes the workspace directory. Agents usually run as root in their
+// container, so on Linux the directories they create belong to root and the
+// runner's user can't empty them; a throwaway container of the same image
+// does that instead. It has no network, sees only the workspace, and runs a
+// fixed command (rm doesn't follow links).
+func (s *DockerSandbox) wipe(ctx context.Context) error {
+	err := os.RemoveAll(s.Root)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	if err := CheckMountSource(s.Root); err != nil {
+		return err
+	}
+	args := []string{"run", "--rm", "--name", containerName("wipe")}
+	if s.Platform != "" {
+		args = append(args, "--platform", s.Platform)
+	}
+	args = append(args, HardeningFlags()...)
+	args = append(args, "--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER", "--user", "0:0",
+		"--pids-limit=64", "--memory", "256m", "--network", "none")
+	if s.OCIRuntime != "" {
+		args = append(args, "--runtime", s.OCIRuntime)
+	}
+	args = append(args, "-v", s.Root+":"+ContainerWorkspace, "--entrypoint", "", s.Image,
+		"sh", "-c", "rm -rf "+ContainerWorkspace+"/* "+ContainerWorkspace+"/.[!.]* "+ContainerWorkspace+"/..?*")
+	if out, runErr := exec.CommandContext(ctx, s.DockerBin, args...).CombinedOutput(); runErr != nil {
+		return fmt.Errorf("%w (wiping it in a container: %v: %s)", err, runErr, strings.TrimSpace(string(out)))
+	}
+	return os.RemoveAll(s.Root)
+}
+
 type DockerProvider struct {
 	DockerBin string
 }
@@ -293,7 +339,14 @@ func (p *DockerProvider) Create(opts CreateOptions) (Sandbox, error) {
 	}
 	if info, err := os.Lstat(opts.Workspace); err == nil {
 		if info.IsDir() {
-			err = os.RemoveAll(opts.Workspace)
+			ctx, cancel := context.WithTimeout(context.Background(), wipeTimeout)
+			defer cancel()
+			old := &DockerSandbox{Workspace: Workspace{Root: opts.Workspace}, Image: opts.Image,
+				DockerBin: p.DockerBin, Platform: opts.Platform, OCIRuntime: opts.OCIRuntime}
+			if old.Platform == "" {
+				old.Platform = DefaultPlatform()
+			}
+			err = old.wipe(ctx)
 		} else {
 			err = os.Remove(opts.Workspace)
 		}
