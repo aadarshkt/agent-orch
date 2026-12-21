@@ -1,5 +1,5 @@
 # The toy swarm with Command Code on one of its free models. It needs a
-# Command Code account (free) and its API key, stored as a tenant secret:
+# Command Code account with $1 of credits and its API key, a tenant secret:
 # the gateway holds it, the sandbox only ever sees a per-trial gateway key.
 #
 #   ./examples/swarm/toy/make-repo.sh

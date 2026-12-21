@@ -13,6 +13,8 @@ scale, and seeing exactly why each run passed or failed.
   agents auditing a repository, with per-tenant isolation, budgets and fleet
   health.
 
+**New here, or on a new machine? Start with [docs/HANDOFF.md](docs/HANDOFF.md).**
+
 What the platform is for, who it serves and how we know it works:
 [docs/GOALS.md](docs/GOALS.md).
 
@@ -162,7 +164,7 @@ gateway, so calls are traced and metered and real keys stay out of the sandbox:
 | --- | --- | --- | --- |
 | Claude Code | `claude-code-agent` | none | `ANTHROPIC_API_KEY` |
 | opencode | `opencode-agent` | `opencode/big-pickle`, `opencode/<id>-free` (OpenCode Zen) | none for free Zen models; `OPENCODE_API_KEY` for paid ones, `OPENROUTER_API_KEY` for `openrouter/...:free` |
-| Command Code | `commandcode-agent` | ids ending in `:free`, e.g. `flint-v1.1:free` | `COMMAND_CODE_API_KEY` (a free account's key) |
+| Command Code | `commandcode-agent` | ids ending in `:free`, e.g. `flint-v1.1:free` | `COMMAND_CODE_API_KEY` (the account needs $1 of credits, even for free models) |
 
 ```bash
 docker build -t agent-orch-opencode:latest docker/opencode-agent
@@ -181,6 +183,29 @@ gateway.
 
 Other commands: `orch swarm status <id>`, `orch swarm report <id> [--json]`,
 `orch swarm cancel <id>`.
+
+## Known security gaps
+
+**`no-new-privileges` is dropped on the current dev machine** (since
+2026-12-21). It runs snap-packaged Docker, where every container started with
+`--security-opt=no-new-privileges` dies with `exec ...: operation not
+permitted`, so no sandbox and no gateway relay could start.
+
+- **How:** `SANDBOX_NO_NEW_PRIVILEGES=false` in `backend/.env`, which is not
+  committed. The flag stays on by default everywhere else; never set this in a
+  deployment.
+- **What is lost:** a setuid binary in an agent image can change the process's
+  user id. `--cap-drop=ALL`, the network policy, and the pid, memory and CPU
+  limits still apply.
+- **How to undo it:** install Docker from Docker's own apt repository instead
+  of snap, delete that line, and rerun `backend/scripts/gateway-network.sh
+  remove` and `./dev.sh`.
+
+Snap Docker has a second problem, which costs no security: it mounts its own
+private `/tmp`, so sandboxes see an empty workspace under the default
+`/tmp/agent-orch/trials`. That is why `backend/.env` here also sets
+`WORKSPACE_ROOT` to an absolute path under the home directory
+(`backend/.workspaces`, gitignored).
 
 ## Tests
 

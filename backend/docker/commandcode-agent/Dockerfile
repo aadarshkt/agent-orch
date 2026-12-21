@@ -1,5 +1,5 @@
 # Command Code (commandcode.ai), headless, as a black-box agent. Its free
-# models (ids ending in :free) need only a Command Code account key, stored
+# models (ids ending in :free) need a Command Code account with $1 of credits; its key is stored
 # as the tenant secret COMMAND_CODE_API_KEY; the gateway holds it, the
 # sandbox never sees it.
 #
