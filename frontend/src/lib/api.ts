@@ -237,6 +237,7 @@ export interface SwarmDetail extends SwarmSummary {
   experiments: SwarmPhaseExperiment[];
   stats: SwarmStats;
   groups: FindingGroup[];
+  warnings: string[];
 }
 
 export interface SwarmFinding {

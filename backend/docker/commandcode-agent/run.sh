@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs Command Code (commandcode.ai) once, headless, on the task prompt.
 #
-#   AGENT_MODEL      a Command Code model id, e.g. flint-v1.1:free (free
+#   AGENT_MODEL      a Command Code model id, e.g. beam-contributor:free (free
 #                    models end in :free; `cmd --list-models` lists them)
 #   CMD_MAX_TURNS    agent turns before it must stop (default 60)
 #
@@ -13,12 +13,13 @@
 # sandbox.
 #
 # The full event stream (--output-format json, NDJSON) is kept as
-# out/transcript.jsonl; the log gets one short line per event.
+# .harness/transcript.jsonl; the log gets one short line per event.
 set -euo pipefail
 
 : "${AGENT_PROMPT_FILE:?}" "${AGENT_REPO_DIR:?}" "${AGENT_OUT_DIR:?}" "${AGENT_MODEL:?}"
 : "${COMMANDCODE_API_URL:?set by the harness contract}"
-mkdir -p "$AGENT_OUT_DIR"
+HARNESS_DIR="${AGENT_WORKSPACE:-/workspace}/.harness"
+mkdir -p "$AGENT_OUT_DIR" "$HARNESS_DIR"
 export HOME="${HOME:-/root}"
 export COMMANDCODE_SANDBOX=true
 
@@ -35,7 +36,7 @@ cmd -p "$(cat "$AGENT_PROMPT_FILE")" \
   --output-format json \
   --yolo --trust --skip-onboarding --no-auto-update --no-session \
   --add-dir "$AGENT_OUT_DIR" \
-  | tee "$AGENT_OUT_DIR/transcript.jsonl" \
+  | tee "$HARNESS_DIR/transcript.jsonl" \
   | python3 -u /agent/summarize.py
 status=${PIPESTATUS[0]}
 set -e

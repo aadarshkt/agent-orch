@@ -23,9 +23,16 @@ Other agents cover other scopes, so stay on yours and go deep rather than wide.
 - Do not modify the repository. You have no network access besides the model
   API.
 
+## Time limit
+
+You have {{.Minutes}} minutes. Then you are stopped without warning, and only
+what is already in `/workspace/out/findings.json` counts. So write that file as
+soon as you have your first finding, and rewrite it whenever you add or change
+one. Finish once your scope is covered; don't use up the time for its own sake.
+
 ## Output (required)
 
-When you are done, write JSON to `/workspace/out/findings.json`:
+Write JSON to `/workspace/out/findings.json`:
 
 ```json
 {

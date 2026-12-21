@@ -8,6 +8,10 @@ A security audit of the repository at /workspace/repo (checked out at
 
 Your job is to settle whether it is real by writing a proof of concept.
 
+You have {{.Minutes}} minutes. Then you are stopped without warning, and only
+what is already in `/workspace/out/poc/` counts, so write a first version early
+and improve it.
+
 ## Output (required)
 
 Write `/workspace/out/poc/run.sh` (a bash script), plus any helper files it

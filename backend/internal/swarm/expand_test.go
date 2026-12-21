@@ -20,6 +20,7 @@ func testSpec(t *testing.T, extra map[string]any) *config.SwarmSpec {
 		"scopes":   []any{"path-traversal", map[string]any{"id": "custom", "focus": "the parser"}},
 		"replicas": 3,
 		"budget":   map[string]any{"per_trial_usd": 2},
+		"limits":   map[string]any{"timeout": "30m"},
 	}
 	for k, v := range extra {
 		data[k] = v
@@ -45,6 +46,9 @@ func TestDiscoverIsOneTaskPerScopeRunReplicasTimes(t *testing.T) {
 		!strings.Contains(pt.Prompt, "look at lib/") || !strings.Contains(pt.Prompt, "/workspace/out/findings.json") {
 		t.Fatalf("task = %+v", pt)
 	}
+	if !strings.Contains(pt.Prompt, "You have 30 minutes") {
+		t.Fatalf("no time limit in the prompt: %s", pt.Prompt)
+	}
 	if !strings.Contains(tasks[1].Prompt, "the parser") {
 		t.Fatalf("custom scope focus missing: %s", tasks[1].Prompt)
 	}
@@ -61,7 +65,7 @@ func TestVerifyIsOneTaskPerGroupWithAPoCGrader(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(tasks) != 1 || tasks[0].ID != "g-"+g.String() || !strings.Contains(tasks[0].Prompt, `"title": "Traversal"`) ||
-		!strings.Contains(tasks[0].Prompt, "4 independent agents") {
+		!strings.Contains(tasks[0].Prompt, "4 independent agents") || !strings.Contains(tasks[0].Prompt, "You have 10 minutes") {
 		t.Fatalf("tasks = %+v", tasks)
 	}
 	if exp.Agents[0].Models[0] != "m2" || *exp.Budget.PerTrialUSD != 0.5 || exp.Limits.Timeout != 600 || exp.Seeds != 1 {

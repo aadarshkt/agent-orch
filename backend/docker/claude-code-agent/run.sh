@@ -3,12 +3,13 @@
 #
 #   CLAUDE_MAX_TURNS   agent turns before it must stop (default 60)
 #
-# The full transcript (stream-json) is kept as out/transcript.jsonl; the log
+# The full transcript (stream-json) is kept as .harness/transcript.jsonl; the log
 # gets one short line per event.
 set -euo pipefail
 
 : "${AGENT_PROMPT_FILE:?}" "${AGENT_REPO_DIR:?}" "${AGENT_OUT_DIR:?}" "${AGENT_MODEL:?}"
-mkdir -p "$AGENT_OUT_DIR"
+HARNESS_DIR="${AGENT_WORKSPACE:-/workspace}/.harness"
+mkdir -p "$AGENT_OUT_DIR" "$HARNESS_DIR"
 export HOME="${HOME:-/root}"
 cd "$AGENT_REPO_DIR"
 
@@ -20,7 +21,7 @@ claude -p "$(cat "$AGENT_PROMPT_FILE")" \
   --max-turns "${CLAUDE_MAX_TURNS:-60}" \
   --output-format stream-json --verbose \
   --dangerously-skip-permissions \
-  | tee "$AGENT_OUT_DIR/transcript.jsonl" \
+  | tee "$HARNESS_DIR/transcript.jsonl" \
   | python3 -c '
 import json, sys
 for line in sys.stdin:

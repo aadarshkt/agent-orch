@@ -100,6 +100,9 @@ type Detail struct {
 	Experiments []PhaseExperiment `json:"experiments"`
 	Stats       Stats             `json:"stats"`
 	Groups      []GroupOut        `json:"groups"`
+	// Warnings say what the results may be missing; empty when every trial
+	// of every finished phase succeeded.
+	Warnings []string `json:"warnings"`
 }
 
 // FindingOut is one reported finding.
@@ -210,7 +213,24 @@ func Get(ctx context.Context, q db.DBTX, tenantID, id uuid.UUID) (Detail, error)
 		return Detail{}, err
 	}
 	d.Stats = stats(sum, d.Groups)
+	d.Warnings = warnings(d.Experiments)
 	return d, nil
+}
+
+// warnings describes the phases that finished with failed trials.
+func warnings(phases []PhaseExperiment) []string {
+	missing := map[string]string{
+		PhaseDiscover: "vulnerabilities may have been missed",
+		PhaseVerify:   "some findings may not have been checked",
+		PhaseReplay:   "some proofs of concept may not have been replayed",
+	}
+	out := []string{}
+	for _, p := range phases {
+		if p.Active == 0 && p.Failed > 0 {
+			out = append(out, fmt.Sprintf("%d of %d %s trials failed or timed out: %s", p.Failed, p.Trials, p.Phase, missing[p.Phase]))
+		}
+	}
+	return out
 }
 
 func stats(sum Summary, groups []GroupOut) Stats {

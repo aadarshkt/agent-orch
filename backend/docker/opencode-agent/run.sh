@@ -14,13 +14,14 @@
 # model is also registered in the config, so a model newer than opencode's
 # built-in catalog still works (the sandbox can't fetch the live one).
 #
-# The full event stream (--format json) is kept as out/transcript.jsonl;
+# The full event stream (--format json) is kept as .harness/transcript.jsonl;
 # the log gets one short line per event.
 set -euo pipefail
 
 : "${AGENT_PROMPT_FILE:?}" "${AGENT_REPO_DIR:?}" "${AGENT_OUT_DIR:?}" "${AGENT_MODEL:?}"
 : "${OPENCODE_BASE_URL:?set by the harness contract}"
-mkdir -p "$AGENT_OUT_DIR"
+HARNESS_DIR="${AGENT_WORKSPACE:-/workspace}/.harness"
+mkdir -p "$AGENT_OUT_DIR" "$HARNESS_DIR"
 export HOME="${HOME:-/root}"
 
 MODEL="$AGENT_MODEL"
@@ -36,7 +37,7 @@ cd "$AGENT_REPO_DIR"
 
 set +e
 opencode run --auto --format json -m "$MODEL" "$(cat "$AGENT_PROMPT_FILE")" \
-  | tee "$AGENT_OUT_DIR/transcript.jsonl" \
+  | tee "$HARNESS_DIR/transcript.jsonl" \
   | python3 -u /agent/summarize.py
 status=${PIPESTATUS[0]}
 set -e

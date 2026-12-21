@@ -83,6 +83,16 @@ func (s *scriptedSandbox) Run(_ context.Context, command []string, _ time.Durati
 	}
 	switch task.Metadata["swarm_phase"] {
 	case swarm.PhaseDiscover:
+		switch task.ID {
+		case "authz": // an agent that crashes
+			return sandbox.Result{ExitCode: 1}, nil
+		case "redos": // an agent stopped by the time limit after saving a finding
+			if err := s.write("out/findings.json", `{"version": 1, "findings": [{"title": "Path traversal in read_file",
+				"cwe": "CWE-22", "file": "store.py", "line_start": 3}]}`); err != nil {
+				return sandbox.Result{}, err
+			}
+			return sandbox.Result{}, sandbox.ErrTimeout
+		}
 		findings := `{"version": 1, "findings": [
 			{"title": "eval of config value", "cwe": "CWE-95", "file": "config.py", "line_start": 2, "description": "maybe"}]}`
 		if task.ID == "path-traversal" {
@@ -374,6 +384,45 @@ func TestASwarmWithNoFindingsIsDone(t *testing.T) {
 	d := w.drain(t, created.ID)
 	if d.Phase != swarm.PhaseDone || d.Stats.Confirmed != 0 || d.Stats.KnownVulnFound == nil || *d.Stats.KnownVulnFound {
 		t.Fatalf("detail = %+v", d)
+	}
+}
+
+// runScopes runs the toy swarm with other scopes.
+func runScopes(t *testing.T, scopes string) swarm.Detail {
+	t.Helper()
+	w := newWorld(t)
+	yaml := strings.Replace(swarmYAML(toyRepo(t)), "scopes: [path-traversal, injection]", "scopes: ["+scopes+"]", 1)
+	var created swarm.Detail
+	if code := w.do(t, "POST", "/swarms", w.key, map[string]any{"yaml": yaml}, &created); code != http.StatusCreated {
+		t.Fatalf("POST: %d", code)
+	}
+	return w.drain(t, created.ID)
+}
+
+func TestASwarmWhoseAgentsAllCrashFails(t *testing.T) {
+	d := runScopes(t, "authz")
+	if d.Phase != swarm.PhaseFailed || d.Error == nil || !strings.Contains(*d.Error, "none of the 2 discover trials succeeded") {
+		t.Fatalf("phase %s, error %v", d.Phase, d.Error)
+	}
+	if d.Stats.KnownVulnFound != nil {
+		t.Fatal("a failed swarm can't say the known vulnerability wasn't found")
+	}
+}
+
+func TestSomeCrashedAgentsAreAWarning(t *testing.T) {
+	d := runScopes(t, "authz, path-traversal")
+	if d.Phase != swarm.PhaseDone || d.Stats.Confirmed != 1 {
+		t.Fatalf("phase %s, stats %+v", d.Phase, d.Stats)
+	}
+	if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "2 of 4 discover trials failed") {
+		t.Fatalf("warnings = %q", d.Warnings)
+	}
+}
+
+func TestFindingsSavedBeforeATimeoutCount(t *testing.T) {
+	d := runScopes(t, "redos")
+	if d.Phase != swarm.PhaseDone || d.Stats.Findings != 2 || d.Stats.Confirmed != 1 || len(d.Warnings) != 1 {
+		t.Fatalf("phase %s, stats %+v, warnings %q", d.Phase, d.Stats, d.Warnings)
 	}
 }
 

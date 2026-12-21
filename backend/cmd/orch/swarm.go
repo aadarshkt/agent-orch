@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -130,6 +131,9 @@ func runSwarm(cmd *cobra.Command, spec *config.SwarmSpec, follow bool) error {
 		if !swarm.Active(d.Phase) {
 			fmt.Fprintln(out)
 			printSwarmReport(out, d)
+			if d.Phase == swarm.PhaseFailed {
+				return errors.New("the swarm failed")
+			}
 			return nil
 		}
 	}
@@ -164,6 +168,9 @@ func printSwarmStatus(w io.Writer, d swarm.Detail) {
 	for _, e := range d.Experiments {
 		fmt.Fprintf(w, "  %-9s %-9s %3d trials  %3d active  %3d succeeded  %3d failed  $%.2f  (%s)\n",
 			e.Phase, e.Status, e.Trials, e.Active, e.Succeeded, e.Failed, e.CostUSD, e.ID)
+	}
+	for _, warning := range d.Warnings {
+		fmt.Fprintf(w, "WARNING %s\n", warning)
 	}
 }
 

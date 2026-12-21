@@ -287,6 +287,27 @@ func setPhase(ctx context.Context, tx pgx.Tx, id uuid.UUID, phase, msg string, n
 	return err
 }
 
+// finishEmpty ends a swarm at a phase that leaves nothing more to run. That
+// is "done" if any of the phase's trials succeeded. If none did, nothing was
+// really looked at, and the swarm failed: "no findings" must never mean
+// "every agent crashed".
+func finishEmpty(ctx context.Context, tx pgx.Tx, swarmID uuid.UUID, phase string, now time.Time) error {
+	var total, succeeded int
+	var reason string
+	err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE t.status = 'succeeded'),
+			coalesce(mode() WITHIN GROUP (ORDER BY t.error) FILTER (WHERE t.status = 'failed'), 'no error recorded')
+		FROM trials t JOIN experiments e ON e.id = t.experiment_id
+		WHERE e.swarm_id = $1 AND e.swarm_phase = $2`, swarmID, phase).Scan(&total, &succeeded, &reason)
+	if err != nil {
+		return err
+	}
+	if succeeded > 0 {
+		return setPhase(ctx, tx, swarmID, PhaseDone, "", now)
+	}
+	return setPhase(ctx, tx, swarmID, PhaseFailed,
+		fmt.Sprintf("none of the %d %s trials succeeded; most common error: %s", total, phase, clip(reason, 500)), now)
+}
+
 // afterDiscover deduplicates the findings into groups and submits one
 // verification trial per group.
 func afterDiscover(ctx context.Context, tx pgx.Tx, p tenancy.Principal, sw db.Swarm, spec *config.SwarmSpec, now time.Time) error {
@@ -299,7 +320,7 @@ func afterDiscover(ctx context.Context, tx pgx.Tx, p tenancy.Principal, sw db.Sw
 		return err
 	}
 	if len(found) == 0 {
-		return setPhase(ctx, tx, sw.ID, PhaseDone, "", now)
+		return finishEmpty(ctx, tx, sw.ID, PhaseDiscover, now)
 	}
 	items := make([]DedupItem, len(found))
 	for i, f := range found {
@@ -386,7 +407,7 @@ func afterVerify(ctx context.Context, tx pgx.Tx, p tenancy.Principal, sw db.Swar
 		return err
 	}
 	if len(items) == 0 {
-		return setPhase(ctx, tx, sw.ID, PhaseDone, "", now)
+		return finishEmpty(ctx, tx, sw.ID, PhaseVerify, now)
 	}
 	exp, tasks, err := ReplayExperiment(spec, items)
 	if err != nil {
@@ -419,5 +440,5 @@ func afterReplay(ctx context.Context, tx pgx.Tx, sw db.Swarm, now time.Time) err
 		sw.ID, GraderReplay); err != nil {
 		return err
 	}
-	return setPhase(ctx, tx, sw.ID, PhaseDone, "", now)
+	return finishEmpty(ctx, tx, sw.ID, PhaseReplay, now)
 }

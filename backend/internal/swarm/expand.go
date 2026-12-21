@@ -75,6 +75,7 @@ func DiscoverExperiment(spec *config.SwarmSpec) (*config.ExperimentSpec, []confi
 	for _, sc := range spec.Scopes {
 		prompt, err := render("discover.md", map[string]any{
 			"Commit": spec.Target.Commit, "ScopeID": sc.ID, "Focus": sc.Focus, "Instructions": spec.Instructions,
+			"Minutes": minutes(spec.Limits.Timeout),
 		})
 		if err != nil {
 			return nil, nil, err
@@ -102,6 +103,10 @@ type VerifyItem struct {
 // (The replay phase decides whether the PoC is believed.)
 func VerifyExperiment(spec *config.SwarmSpec, items []VerifyItem) (*config.ExperimentSpec, []config.TaskSpec, error) {
 	s := Swarmlike{spec}
+	timeout := spec.Limits.Timeout
+	if spec.Verify.Timeout != nil {
+		timeout = *spec.Verify.Timeout
+	}
 	tasks := make([]config.TaskSpec, 0, len(items))
 	for _, it := range items {
 		fj, err := json.MarshalIndent(it.Finding, "", "  ")
@@ -110,6 +115,7 @@ func VerifyExperiment(spec *config.SwarmSpec, items []VerifyItem) (*config.Exper
 		}
 		prompt, err := render("verify.md", map[string]any{
 			"Commit": spec.Target.Commit, "FindingJSON": string(fj), "Reports": it.Reports,
+			"Minutes": minutes(timeout),
 		})
 		if err != nil {
 			return nil, nil, err
@@ -128,10 +134,6 @@ func VerifyExperiment(spec *config.SwarmSpec, items []VerifyItem) (*config.Exper
 	budget := spec.Verify.PerTrialUSD
 	if budget == nil {
 		budget = spec.Budget.PerTrialUSD
-	}
-	timeout := spec.Limits.Timeout
-	if spec.Verify.Timeout != nil {
-		timeout = *spec.Verify.Timeout
 	}
 	exp := s.baseExperiment(PhaseVerify, model, 1, budget, timeout)
 	exp.Graders = []config.GraderSpec{{
@@ -193,6 +195,12 @@ func ReplayExperiment(spec *config.SwarmSpec, items []ReplayItem) (*config.Exper
 	exp.Sandbox = config.SandboxPolicy{Network: "none", EgressAllow: []string{}, OCIRuntime: spec.Sandbox.OCIRuntime}
 	exp.Graders = []config.GraderSpec{{Type: "command", Name: GraderReplay, Command: []string{}, Timeout: graderTimeout(timeout)}}
 	return finish(exp, tasks)
+}
+
+// minutes is a time limit as the prompts state it: whole minutes, rounded
+// down so an agent never thinks it has longer than it does, and at least 1.
+func minutes(timeout config.Seconds) int {
+	return max(1, int(float64(timeout)/60))
 }
 
 func graderTimeout(timeout config.Seconds) config.Seconds {

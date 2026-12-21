@@ -91,6 +91,11 @@ export default function SwarmPage() {
           <pre className="error-pre">{data.error}</pre>
         </div>
       )}
+      {data?.warnings.map((w) => (
+        <div key={w} className="alert alert-warning mb-4">
+          {w}
+        </div>
+      ))}
 
       {data && (
         <>

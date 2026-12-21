@@ -523,6 +523,11 @@ func (t *trialRun) grade(ctx context.Context, spec config.ExperimentSpec, task c
 	return results
 }
 
+// harnessDir, in the workspace, is where a harness keeps files of its own,
+// such as the transcript. They are saved like out/, but kept away from it:
+// agents that find their own transcript in out/ waste time reading it.
+const harnessDir = ".harness"
+
 // uploadArtifacts keeps the files the agent left in out/. The sandbox has
 // stopped, so nothing can swap a file for a link under us.
 func (t *trialRun) uploadArtifacts(ctx context.Context, sb sandbox.Sandbox) []artifactFile {
@@ -530,21 +535,28 @@ func (t *trialRun) uploadArtifacts(ctx context.Context, sb sandbox.Sandbox) []ar
 	if store == nil {
 		return nil
 	}
-	paths, err := sb.Collect([]string{"out/**"})
+	// The harness's own files first, so an agent can't shadow them.
+	paths, err := sb.Collect([]string{harnessDir + "/**", "out/**"})
 	if err != nil {
 		t.note("artifacts", map[string]any{"error": err.Error(), "level": "error"})
 		return nil
 	}
 	// Collect returns paths under the workspace as given (not resolved), so
 	// names are taken relative to the same, unresolved out/.
-	outDir := filepath.Join(sb.Dir(), "out")
+	outDir, ownDir := filepath.Join(sb.Dir(), "out"), filepath.Join(sb.Dir(), harnessDir)
+	seen := map[string]bool{}
 	var files []artifactFile
 	var total int64
 	for _, p := range paths {
-		rel, err := filepath.Rel(outDir, p)
-		if err != nil || rel == ".keep" {
+		base := outDir
+		if strings.HasPrefix(p, ownDir+string(filepath.Separator)) {
+			base = ownDir
+		}
+		rel, err := filepath.Rel(base, p)
+		if err != nil || rel == ".keep" || seen[rel] {
 			continue
 		}
+		seen[rel] = true
 		info, err := os.Stat(p)
 		if err != nil || info.Size() > maxArtifactBytes || total+info.Size() > maxArtifactTotal || len(files) >= maxArtifacts {
 			t.note("artifacts", map[string]any{"message": "skipped " + rel + " (too large, or too many files)", "level": "warn"})

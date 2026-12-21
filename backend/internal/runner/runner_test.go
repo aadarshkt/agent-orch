@@ -53,6 +53,12 @@ func (f *fakeSandbox) Run(ctx context.Context, command []string, timeout time.Du
 	if err := os.WriteFile(filepath.Join(f.Root, "out", "answer.txt"), []byte("hello"), 0o644); err != nil {
 		return sandbox.Result{}, err
 	}
+	if err := os.MkdirAll(filepath.Join(f.Root, harnessDir), 0o755); err != nil {
+		return sandbox.Result{}, err
+	}
+	if err := os.WriteFile(filepath.Join(f.Root, harnessDir, "transcript.jsonl"), []byte("{}"), 0o644); err != nil {
+		return sandbox.Result{}, err
+	}
 	return sandbox.Result{ExitCode: f.p.agentExit}, nil
 }
 
@@ -179,8 +185,8 @@ func TestRunTrialEndToEnd(t *testing.T) {
 	var unrevoked, artifacts int
 	_ = f.pool.QueryRow(ctx, `SELECT passed FROM grades WHERE trial_id = $1`, trial.ID).Scan(&passed)
 	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM gateway_keys WHERE trial_id = $1 AND revoked_at IS NULL`, trial.ID).Scan(&unrevoked)
-	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM artifacts WHERE trial_id = $1 AND name = 'answer.txt'`, trial.ID).Scan(&artifacts)
-	if !passed || unrevoked != 0 || artifacts != 1 {
+	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM artifacts WHERE trial_id = $1 AND name IN ('answer.txt', 'transcript.jsonl')`, trial.ID).Scan(&artifacts)
+	if !passed || unrevoked != 0 || artifacts != 2 {
 		t.Fatalf("passed %v, unrevoked keys %d, artifacts %d", passed, unrevoked, artifacts)
 	}
 	if f.prov.destroyed == 0 {

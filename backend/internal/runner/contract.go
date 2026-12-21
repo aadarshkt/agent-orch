@@ -15,6 +15,8 @@ package runner
 //	/workspace/task/prompt.md   the task prompt
 //	/workspace/task/task.json   the full TaskSpec (id, metadata, ...)
 //	/workspace/out/             anything written here is kept as an artifact
+//	/workspace/.harness/        the same, for the harness's own files (its
+//	                            transcript), out of the agent's way
 //
 // Environment:
 //
