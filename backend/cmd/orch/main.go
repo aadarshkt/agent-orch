@@ -333,7 +333,7 @@ func adminCmd() *cobra.Command {
 		Use:   "admin",
 		Short: "Operator commands that talk to the database directly",
 	}
-	admin.AddCommand(setSecretCmd(), setLimitsCmd())
+	admin.AddCommand(setSecretCmd(), setLimitsCmd(), evalsSyncCmd())
 	admin.AddCommand(
 		&cobra.Command{
 			Use:   "migrate",

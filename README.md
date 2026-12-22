@@ -75,6 +75,9 @@ backend/
   scripts/                   the gateway-only Docker network
   docker/                    example agent harness images
   examples/                  runnable example experiments
+  benchmarks/                benchmark targets: known bugs, pinned commits, results
+  internal/offpeak/          DeepSeek peak hours (OFF_PEAK_ONLY)
+evals/                       eval views' dashboards (Grafana); see evals/README.md
 frontend/                    Next.js UI: experiments, results matrix, trials, fleet
 deploy/, infra/              single-host deployment and its AWS provisioning
 ```
@@ -164,7 +167,7 @@ gateway, so calls are traced and metered and real keys stay out of the sandbox:
 | --- | --- | --- | --- |
 | Claude Code | `claude-code-agent` | none | `ANTHROPIC_API_KEY` |
 | opencode | `opencode-agent` | `opencode/big-pickle`, `opencode/<id>-free` (OpenCode Zen) | none for free Zen models; `OPENCODE_API_KEY` for paid ones, `OPENROUTER_API_KEY` for `openrouter/...:free` |
-| Command Code | `commandcode-agent` | ids ending in `:free`, e.g. `beam-contributor:free` | `COMMAND_CODE_API_KEY` (the account needs $1 of credits, even for free models) |
+| Command Code | `commandcode-agent` | e.g. `deepseek/deepseek-v4.1-flash` (paid, cheap), or free ids ending in `:free` such as `beam-contributor:free` | `COMMAND_CODE_API_KEY` (the account needs $1 of credits, even for free models) |
 
 ```bash
 docker build -t agent-orch-opencode:latest docker/opencode-agent
@@ -183,6 +186,10 @@ gateway.
 
 Other commands: `orch swarm status <id>`, `orch swarm report <id> [--json]`,
 `orch swarm cancel <id>`.
+
+To compare runs across models, targets, cost and time, see
+[evals/README.md](evals/README.md): SQL views over everything a run records,
+and Grafana dashboards on them (`./evals/grafana/up.sh`).
 
 ## Known security gaps
 

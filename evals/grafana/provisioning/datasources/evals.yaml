@@ -1,0 +1,19 @@
+# The eval views (migration 00005_evals.sql), read through a role that can
+# see only them: up.sh creates it with GRAFANA_DB_PASSWORD.
+apiVersion: 1
+datasources:
+  - name: agent-orch evals
+    uid: evals-pg
+    type: grafana-postgresql-datasource
+    url: ${EVALS_DB_HOST}
+    user: evals_grafana
+    isDefault: true
+    editable: false
+    jsonData:
+      database: ${EVALS_DB_NAME}
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+    secureJsonData:
+      password: ${GRAFANA_DB_PASSWORD}

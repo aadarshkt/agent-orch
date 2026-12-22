@@ -1,0 +1,1638 @@
+{
+ "uid": "evals-overview",
+ "title": "Evals: overview",
+ "description": "Every swarm run: what it found, what it cost, how long it took. Click a run for its detail.",
+ "tags": [
+  "evals",
+  "agent-orch"
+ ],
+ "timezone": "utc",
+ "editable": true,
+ "graphTooltip": 1,
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "1m",
+ "time": {
+  "from": "now-90d",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "type": "query",
+    "name": "target",
+    "label": "Target",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "evals-pg"
+    },
+    "query": "SELECT DISTINCT target FROM evals_runs ORDER BY 1",
+    "definition": "SELECT DISTINCT target FROM evals_runs ORDER BY 1",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "options": []
+   },
+   {
+    "type": "query",
+    "name": "model",
+    "label": "Model",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "evals-pg"
+    },
+    "query": "SELECT DISTINCT model FROM evals_runs ORDER BY 1",
+    "definition": "SELECT DISTINCT model FROM evals_runs ORDER BY 1",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "options": []
+   },
+   {
+    "type": "query",
+    "name": "tenant",
+    "label": "Tenant",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "evals-pg"
+    },
+    "query": "SELECT DISTINCT tenant FROM evals_runs ORDER BY 1",
+    "definition": "SELECT DISTINCT tenant FROM evals_runs ORDER BY 1",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "options": []
+   },
+   {
+    "type": "textbox",
+    "name": "app_url",
+    "label": "App URL (for report links)",
+    "query": "http://localhost:3001",
+    "current": {
+     "text": "http://localhost:3001",
+     "value": "http://localhost:3001"
+    },
+    "hide": 0
+   }
+  ]
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "evals"
+   ],
+   "asDropdown": false,
+   "title": "Evals",
+   "includeVars": false,
+   "keepTime": false
+  }
+ ],
+ "panels": [
+  {
+   "type": "row",
+   "title": "Headline",
+   "collapsed": false,
+   "id": 2,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "stat",
+   "title": "Runs",
+   "description": "",
+   "id": 3,
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT count(*) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Known bug detection rate",
+   "description": "Share of finished runs with a target fix where a confirmed PoC stops working at the fix.",
+   "id": 4,
+   "gridPos": {
+    "x": 3,
+    "y": 1,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT avg(known_found::int) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND known_found IS NOT NULL",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.5
+       },
+       {
+        "color": "green",
+        "value": 0.8
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Agent hit rate",
+   "description": "Share of discovery agents that reported the known bug.",
+   "id": 5,
+   "gridPos": {
+    "x": 7,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT sum(agents_found_known)::float / nullif(sum(discover_agents), 0) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND known_found IS NOT NULL",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "False positives",
+   "description": "",
+   "id": 6,
+   "gridPos": {
+    "x": 10,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT coalesce(sum(false_positives), 0) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Spend",
+   "description": "",
+   "id": 7,
+   "gridPos": {
+    "x": 13,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT coalesce(sum(cost_usd), 0) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "unit": "currencyUSD",
+     "decimals": 2,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Model calls",
+   "description": "",
+   "id": 8,
+   "gridPos": {
+    "x": 16,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT coalesce(sum(calls), 0) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Agents that failed",
+   "description": "",
+   "id": 9,
+   "gridPos": {
+    "x": 19,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT sum(discover_failed)::float / nullif(sum(discover_agents), 0) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.05
+       },
+       {
+        "color": "red",
+        "value": 0.2
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Peak-rate calls",
+   "description": "",
+   "id": 10,
+   "gridPos": {
+    "x": 22,
+    "y": 1,
+    "w": 2,
+    "h": 4
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT coalesce(sum(peak_calls), 0) FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto",
+    "justifyMode": "auto",
+    "orientation": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "type": "row",
+   "title": "Runs",
+   "collapsed": false,
+   "id": 11,
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "table",
+   "title": "Runs (click a name for its detail, 'open' for the full report)",
+   "description": "",
+   "id": 12,
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 24,
+    "h": 12
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT created_at AS \"started\", name, target, model, phase,\n       known_found AS \"known bug found\", cutoff_valid AS \"cutoff valid\",\n       agents_found_known::float / nullif(discover_agents, 0) AS \"agent hit rate\",\n       discover_agents AS agents, discover_failed AS \"agents failed\", discover_turn_limit AS \"turn limit\",\n       findings, groups AS \"distinct\", confirmed, known_bug_groups AS \"known-bug groups\",\n       false_positives AS \"false positives\", duration_s AS duration, first_known_finding_s AS \"first known find\",\n       cost_usd AS cost, calls, peak_calls AS \"peak calls\", call_errors AS \"call errors\",\n       input_tokens AS \"tokens in\", output_tokens AS \"tokens out\", replicas, scope_count AS scopes,\n       max_turns AS \"max turns\", runtime, 'open' AS report, id,\n       (extract(epoch FROM created_at) * 1000 - 60000)::bigint AS from_ms,\n       (extract(epoch FROM coalesce(finished_at, now())) * 1000 + 60000)::bigint AS to_ms\nFROM evals_runs\nWHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at)\nORDER BY created_at DESC",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "filterable": true,
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Run detail (Grafana)",
+          "url": "/d/evals-run/evals-run-detail?var-run=${__data.fields.id}&var-app_url=${app_url}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}",
+          "targetBlank": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "report"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Full report (app)",
+          "url": "${app_url}/swarms/${__data.fields.id}",
+          "targetBlank": true
+         }
+        ]
+       },
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "known bug found"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "true": {
+            "color": "green",
+            "text": "yes",
+            "index": 0
+           },
+           "false": {
+            "color": "red",
+            "text": "no",
+            "index": 1
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cutoff valid"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "true": {
+            "color": "green",
+            "text": "yes",
+            "index": 0
+           },
+           "false": {
+            "color": "red",
+            "text": "no",
+            "index": 1
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "duration"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "first known find"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cost"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "currencyUSD"
+       },
+       {
+        "id": "decimals",
+        "value": 3
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "agent hit rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 1
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "id"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "from_ms"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "to_ms"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Quality",
+   "collapsed": false,
+   "id": 13,
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "barchart",
+   "title": "Detection rate by model and target",
+   "description": "",
+   "id": 14,
+   "gridPos": {
+    "x": 0,
+    "y": 19,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model || ' \u00b7 ' || target AS pair, avg(known_found::int) AS \"detection rate\",\n       avg(agents_found_known::float / nullif(discover_agents, 0)) AS \"agent hit rate\"\nFROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND known_found IS NOT NULL GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "percentunit",
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "pair",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Findings per run by model and target",
+   "description": "",
+   "id": 15,
+   "gridPos": {
+    "x": 12,
+    "y": 19,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model || ' \u00b7 ' || target AS pair, avg(groups) AS \"distinct findings\", avg(confirmed) AS confirmed,\n       avg(false_positives) AS \"false positives\", avg(known_bug_groups) AS \"known-bug groups\"\nFROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND finished GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "pair",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Known bug found, per run (1 = found)",
+   "description": "",
+   "id": 16,
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT to_char(created_at, 'MM-DD HH24:MI') || ' ' || coalesce(nullif(split_part(model, '/', 2), ''), model) || ' \u00b7 ' || target AS run, known_found::int AS found, agents_found_known::float / nullif(discover_agents, 0) AS \"agent hit rate\"\nFROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND known_found IS NOT NULL ORDER BY created_at",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "run",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Time to first known-bug report, per run",
+   "description": "",
+   "id": 17,
+   "gridPos": {
+    "x": 12,
+    "y": 27,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT to_char(created_at, 'MM-DD HH24:MI') || ' ' || coalesce(nullif(split_part(model, '/', 2), ''), model) || ' \u00b7 ' || target AS run, first_known_finding_s AS seconds\nFROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND first_known_finding_s IS NOT NULL ORDER BY created_at",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "run",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Cost and time",
+   "collapsed": false,
+   "id": 18,
+   "gridPos": {
+    "x": 0,
+    "y": 35,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "barchart",
+   "title": "Cost per run",
+   "description": "",
+   "id": 19,
+   "gridPos": {
+    "x": 0,
+    "y": 36,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT to_char(created_at, 'MM-DD HH24:MI') || ' ' || coalesce(nullif(split_part(model, '/', 2), ''), model) || ' \u00b7 ' || target AS run, cost_usd AS cost FROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND finished ORDER BY created_at",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "currencyUSD",
+     "decimals": 3
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "run",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Duration per run",
+   "description": "",
+   "id": 20,
+   "gridPos": {
+    "x": 8,
+    "y": 36,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT to_char(created_at, 'MM-DD HH24:MI') || ' ' || coalesce(nullif(split_part(model, '/', 2), ''), model) || ' \u00b7 ' || target AS run, duration_s AS duration, first_known_finding_s AS \"first known find\"\nFROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND finished ORDER BY created_at",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "run",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Model calls per run",
+   "description": "",
+   "id": 21,
+   "gridPos": {
+    "x": 16,
+    "y": 36,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT to_char(created_at, 'MM-DD HH24:MI') || ' ' || coalesce(nullif(split_part(model, '/', 2), ''), model) || ' \u00b7 ' || target AS run, calls, call_errors AS \"failed calls\", peak_calls AS \"peak-rate calls\"\nFROM evals_runs WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) AND tenant IN (${tenant:sqlstring}) AND $__timeFilter(created_at) AND finished ORDER BY created_at",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "run",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Model x target comparison",
+   "collapsed": false,
+   "id": 22,
+   "gridPos": {
+    "x": 0,
+    "y": 44,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "table",
+   "title": "Model x target (finished runs)",
+   "description": "",
+   "id": 23,
+   "gridPos": {
+    "x": 0,
+    "y": 45,
+    "w": 24,
+    "h": 9
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, target, cutoff_valid AS \"cutoff valid\", runs, completed, found,\n       detection_rate AS \"detection rate\", agent_hit_rate AS \"agent hit rate\",\n       avg_first_known_s AS \"first known find\", avg_duration_s AS \"avg duration\",\n       avg_cost_usd AS \"avg cost\", cost_per_find_usd AS \"cost per find\", total_cost_usd AS \"total cost\",\n       avg_calls AS \"avg calls\", avg_distinct_findings AS \"avg distinct\", avg_confirmed AS \"avg confirmed\",\n       avg_false_positives AS \"avg false positives\", agent_failure_rate AS \"agent failure rate\",\n       turn_limit_rate AS \"turn-limit rate\", call_error_rate AS \"call error rate\",\n       avg_p50_latency_ms AS \"p50 latency\", avg_p95_latency_ms AS \"p95 latency\"\nFROM evals_model_target\nWHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring})\nORDER BY target, model",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "filterable": true,
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cutoff valid"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "true": {
+            "color": "green",
+            "text": "yes",
+            "index": 0
+           },
+           "false": {
+            "color": "red",
+            "text": "no",
+            "index": 1
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "detection rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 1
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "agent hit rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 1
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "agent failure rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "turn-limit rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "call error rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "first known find"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg duration"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg cost"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "currencyUSD"
+       },
+       {
+        "id": "decimals",
+        "value": 3
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cost per find"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "currencyUSD"
+       },
+       {
+        "id": "decimals",
+        "value": 3
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "total cost"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "currencyUSD"
+       },
+       {
+        "id": "decimals",
+        "value": 3
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "p50 latency"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "ms"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "p95 latency"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "ms"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   }
+  }
+ ]
+}

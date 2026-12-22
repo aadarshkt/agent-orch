@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: evals
+    folder: Evals
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true     # edits in the UI are not saved back: change build_dashboards.py
+    updateIntervalSeconds: 10
+    options:
+      path: /etc/grafana/provisioning/dashboards

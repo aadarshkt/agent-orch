@@ -1,0 +1,997 @@
+{
+ "uid": "evals-models",
+ "title": "Evals: model comparison",
+ "description": "Models side by side on the same targets: quality, cost, speed, reliability, scopes, tools.",
+ "tags": [
+  "evals",
+  "agent-orch"
+ ],
+ "timezone": "utc",
+ "editable": true,
+ "graphTooltip": 1,
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "1m",
+ "time": {
+  "from": "now-90d",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "type": "query",
+    "name": "target",
+    "label": "Target",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "evals-pg"
+    },
+    "query": "SELECT DISTINCT target FROM evals_runs ORDER BY 1",
+    "definition": "SELECT DISTINCT target FROM evals_runs ORDER BY 1",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "options": []
+   },
+   {
+    "type": "query",
+    "name": "model",
+    "label": "Model",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "evals-pg"
+    },
+    "query": "SELECT DISTINCT model FROM evals_runs ORDER BY 1",
+    "definition": "SELECT DISTINCT model FROM evals_runs ORDER BY 1",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "options": []
+   },
+   {
+    "type": "query",
+    "name": "tenant",
+    "label": "Tenant",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "evals-pg"
+    },
+    "query": "SELECT DISTINCT tenant FROM evals_runs ORDER BY 1",
+    "definition": "SELECT DISTINCT tenant FROM evals_runs ORDER BY 1",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "options": []
+   },
+   {
+    "type": "textbox",
+    "name": "app_url",
+    "label": "App URL (for report links)",
+    "query": "http://localhost:3001",
+    "current": {
+     "text": "http://localhost:3001",
+     "value": "http://localhost:3001"
+    },
+    "hide": 0
+   }
+  ]
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "evals"
+   ],
+   "asDropdown": false,
+   "title": "Evals",
+   "includeVars": false,
+   "keepTime": false
+  }
+ ],
+ "panels": [
+  {
+   "type": "row",
+   "title": "Quality",
+   "collapsed": false,
+   "id": 2,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "barchart",
+   "title": "Detection rate",
+   "description": "",
+   "id": 3,
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(detection_rate) AS \"detection rate\", avg(agent_hit_rate) AS \"agent hit rate\" FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "percentunit",
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Findings per run",
+   "description": "",
+   "id": 4,
+   "gridPos": {
+    "x": 8,
+    "y": 1,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(avg_distinct_findings) AS distinct, avg(avg_confirmed) AS confirmed, avg(avg_false_positives) AS \"false positives\" FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Time to first known-bug report",
+   "description": "",
+   "id": 5,
+   "gridPos": {
+    "x": 16,
+    "y": 1,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(avg_first_known_s) AS seconds FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Cost and speed",
+   "collapsed": false,
+   "id": 6,
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "barchart",
+   "title": "Average cost per run",
+   "description": "",
+   "id": 7,
+   "gridPos": {
+    "x": 0,
+    "y": 10,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(avg_cost_usd) AS \"cost per run\", avg(cost_per_find_usd) AS \"cost per find\" FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "currencyUSD",
+     "decimals": 3
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Average duration per run",
+   "description": "",
+   "id": 8,
+   "gridPos": {
+    "x": 8,
+    "y": 10,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(avg_duration_s) AS duration FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Model calls and tokens per run",
+   "description": "",
+   "id": 9,
+   "gridPos": {
+    "x": 16,
+    "y": 10,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(avg_calls) AS calls, avg(avg_output_tokens) / 1000 AS \"output tokens (k)\" FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Reliability",
+   "collapsed": false,
+   "id": 10,
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "barchart",
+   "title": "Agent failure and turn-limit rate",
+   "description": "",
+   "id": 11,
+   "gridPos": {
+    "x": 0,
+    "y": 19,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(agent_failure_rate) AS \"agents failed\", avg(turn_limit_rate) AS \"hit turn limit\", avg(call_error_rate) AS \"call errors\" FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Model call latency",
+   "description": "",
+   "id": 12,
+   "gridPos": {
+    "x": 12,
+    "y": 19,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, avg(avg_p50_latency_ms) AS p50, avg(avg_p95_latency_ms) AS p95 FROM evals_model_target WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) GROUP BY 1 ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "ms"
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "model",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Scopes: which lens finds the known bug",
+   "collapsed": false,
+   "id": 13,
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "table",
+   "title": "Scope effectiveness (discovery agents)",
+   "description": "",
+   "id": 14,
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 24,
+    "h": 10
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT model, target, scope, runs, agents, agents_found_known AS \"found known bug\",\n       known_hit_rate AS \"hit rate\", agents_with_findings AS \"reported anything\", avg_findings AS \"avg findings\",\n       failed, hit_turn_limit AS \"turn limit\", avg_calls AS \"avg calls\", avg_duration_s AS \"avg duration\",\n       avg_cost_usd AS \"avg cost\"\nFROM evals_scope_stats WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring})\nORDER BY target, model, known_hit_rate DESC",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "filterable": true,
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "hit rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "lcd"
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 1
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg duration"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg cost"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "currencyUSD"
+       },
+       {
+        "id": "decimals",
+        "value": 4
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   }
+  },
+  {
+   "type": "barchart",
+   "title": "Hit rate by scope",
+   "description": "",
+   "id": 15,
+   "gridPos": {
+    "x": 0,
+    "y": 38,
+    "w": 24,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT scope || ' \u00b7 ' || model || ' \u00b7 ' || target AS scope, known_hit_rate AS \"hit rate\" FROM evals_scope_stats WHERE target IN (${target:sqlstring}) AND model IN (${model:sqlstring}) ORDER BY 1",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     },
+     "unit": "percentunit",
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "scope",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "title": "Tools: what agents do",
+   "collapsed": false,
+   "id": 16,
+   "gridPos": {
+    "x": 0,
+    "y": 46,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "barchart",
+   "title": "Tool calls per run, by model",
+   "description": "",
+   "id": 17,
+   "gridPos": {
+    "x": 0,
+    "y": 47,
+    "w": 24,
+    "h": 9
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT tc.tool || ' \u00b7 ' || tc.model AS tool, count(*)::float / count(DISTINCT tc.swarm_id) AS \"calls per run\"\nFROM evals_tool_calls tc JOIN evals_runs r ON r.id = tc.swarm_id\nWHERE r.target IN (${target:sqlstring}) AND r.model IN (${model:sqlstring}) AND r.tenant IN (${tenant:sqlstring})\nGROUP BY tc.tool, tc.model ORDER BY 2 DESC LIMIT 40",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "fillOpacity": 80,
+      "lineWidth": 1,
+      "gradientMode": "none"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "tool",
+    "orientation": "auto",
+    "showValue": "auto",
+    "stacking": "none",
+    "groupWidth": 0.7,
+    "barWidth": 0.9,
+    "xTickLabelRotation": -30,
+    "xTickLabelSpacing": 0,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "type": "table",
+   "title": "Agent behaviour per phase",
+   "description": "",
+   "id": 18,
+   "gridPos": {
+    "x": 0,
+    "y": 56,
+    "w": 24,
+    "h": 8
+   },
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "evals-pg"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "evals-pg"
+     },
+     "rawSql": "SELECT r.model, a.phase, count(*) AS trials, avg(a.calls) AS \"avg calls\", avg(a.duration_s) AS \"avg duration\",\n       avg(a.cost_usd) AS \"avg cost\", avg(a.findings) AS \"avg findings\",\n       avg((a.status = 'failed')::int) AS \"failure rate\", avg(a.hit_turn_limit::int) AS \"turn-limit rate\",\n       avg(a.queued_s) AS \"avg queued\"\nFROM evals_agents a JOIN evals_runs r ON r.id = a.swarm_id\nWHERE r.target IN (${target:sqlstring}) AND r.model IN (${model:sqlstring}) AND r.tenant IN (${tenant:sqlstring})\nGROUP BY 1, 2 ORDER BY 1, 2",
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "filterable": true,
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg duration"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg queued"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "avg cost"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "currencyUSD"
+       },
+       {
+        "id": "decimals",
+        "value": 4
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "failure rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "turn-limit rate"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   }
+  }
+ ]
+}

@@ -74,9 +74,13 @@ docker build -t agent-orch-commandcode:latest docker/commandcode-agent
 ./bin/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
 ```
 
-The whole run takes about 4 minutes on Beam, the default. Of the free models it
-was the fastest and most reliable in a small test on 2026-12-21; Glyph Cluster
-(`glyph-cluster:free`) came second, and Flint 1.1 often ran out of time. On Apple Silicon, add
+The default model is DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash`),
+paid but cheap: about $0.30 for a 12-agent benchmark run off-peak, double in
+its peak hours (Mon-Fri 01-04 and 06-10 UTC). With `OFF_PEAK_ONLY=true` in
+`backend/.env` the runner starts no trials then; the swarm report's `calls`
+line shows how many calls were billed at peak. Free models still work (Beam,
+`beam-contributor:free`, was the best in a small test on 2026-12-21) but allow
+only 1,000 requests a day, about one benchmark run. On Apple Silicon, add
 `--platform linux/amd64` to each `docker build`.
 
 ### If you are stuck with snap Docker
@@ -105,7 +109,12 @@ The first line weakens the sandbox; the README's "Known security gaps" says how.
 - It also works end to end with a real model (Command Code, Beam, 2026-12-21):
   the planted path traversal is found, confirmed and gone at the fix, with no
   false positives.
-- No real open-source project has been audited yet.
+- A first real benchmark, `backend/benchmarks/mail-parser` (a 2026 CVE), is
+  found by Beam in 2 of 2 runs and by DeepSeek V4.1 Flash in 1 of 1, for
+  $0.24. See its `RESULTS.md`.
+- Every run can be compared in Grafana: `./evals/grafana/up.sh`, then
+  http://localhost:3002 (see `evals/README.md`).
+- No unknown bug in a real project has been looked for yet.
 
 Known problems:
 
