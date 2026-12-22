@@ -17,6 +17,7 @@ import (
 
 	"github.com/aadarshkt/agent-orch/backend/internal/api"
 	"github.com/aadarshkt/agent-orch/backend/internal/config"
+	"github.com/aadarshkt/agent-orch/backend/internal/offpeak"
 	"github.com/aadarshkt/agent-orch/backend/internal/swarm"
 )
 
@@ -184,6 +185,10 @@ func printSwarmReport(w io.Writer, d swarm.Detail) {
 	fmt.Fprintf(w, "\ncost     $%.2f", st.CostUSD)
 	if st.CostPerConfirmed != nil {
 		fmt.Fprintf(w, " ($%.2f per confirmed finding)", *st.CostPerConfirmed)
+	}
+	fmt.Fprintf(w, "\ncalls    %d model calls, %d at peak rates", st.Calls, st.PeakCalls)
+	if st.PeakCalls > 0 {
+		fmt.Fprintf(w, " (DeepSeek peak: %s)", offpeak.Describe)
 	}
 	fmt.Fprintln(w)
 	if st.KnownVulnFound != nil {

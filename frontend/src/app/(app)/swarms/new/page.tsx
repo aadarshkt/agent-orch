@@ -134,8 +134,10 @@ runtime:
   env:
     CMD_MAX_TURNS: "40"
 
-# Free models end in :free (beam-contributor:free, glyph-cluster:free, ...).
-model: beam-contributor:free
+# DeepSeek V4.1 Flash: about $0.30 a run off-peak, double in its peak hours
+# (Mon-Fri 01-04 and 06-10 UTC; set OFF_PEAK_ONLY=true for the runner to wait
+# them out). Free models end in :free, e.g. beam-contributor:free.
+model: deepseek/deepseek-v4.1-flash
 scopes: [path-traversal, injection]
 replicas: 2
 

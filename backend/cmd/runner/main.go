@@ -5,8 +5,8 @@
 //
 // Settings come from the environment: RUNNER_CAPACITY, RUNNER_ID,
 // WORKSPACE_ROOT, GATEWAY_URL, GATEWAY_NETWORK, GIT_CACHE_ROOT,
-// KEEP_WORKSPACES=1, SANDBOX_OCI_RUNTIME (e.g. runsc), DATABASE_URL, API_KEY_PEPPER, and S3_BUCKET for
-// artifacts.
+// KEEP_WORKSPACES=1, SANDBOX_OCI_RUNTIME (e.g. runsc), OFF_PEAK_ONLY=true,
+// DATABASE_URL, API_KEY_PEPPER, and S3_BUCKET for artifacts.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
+	"github.com/aadarshkt/agent-orch/backend/internal/offpeak"
 	"github.com/aadarshkt/agent-orch/backend/internal/runner"
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
 	"github.com/aadarshkt/agent-orch/backend/internal/storage"
@@ -67,6 +68,16 @@ func run(ctx context.Context) error {
 	cfg.OCIRuntime = os.Getenv("SANDBOX_OCI_RUNTIME")
 	if v := os.Getenv("RUNNER_ID"); v != "" {
 		cfg.RunnerID = v
+	}
+	if v := os.Getenv(offpeak.EnvVar); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("%s must be true or false, got %q", offpeak.EnvVar, v)
+		}
+		cfg.OffPeakOnly = on
+	}
+	if cfg.OffPeakOnly {
+		fmt.Fprintf(os.Stderr, "[runner] %s: no new trials in DeepSeek peak hours (%s) or the %v before\n", offpeak.EnvVar, offpeak.Describe, offpeak.Lead)
 	}
 	if err := tenancy.RequirePepper(); err != nil {
 		return err

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs Command Code (commandcode.ai) once, headless, on the task prompt.
 #
-#   AGENT_MODEL      a Command Code model id, e.g. beam-contributor:free (free
+#   AGENT_MODEL      a Command Code model id, e.g. deepseek/deepseek-v4.1-flash (free
 #                    models end in :free; `cmd --list-models` lists them)
 #   CMD_MAX_TURNS    agent turns before it must stop (default 60)
 #

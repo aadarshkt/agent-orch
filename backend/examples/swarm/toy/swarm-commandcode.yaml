@@ -1,5 +1,5 @@
-# The toy swarm with Command Code on one of its free models. It needs a
-# Command Code account with $1 of credits and its API key, a tenant secret:
+# The toy swarm with Command Code on DeepSeek V4.1 Flash. It needs a
+# Command Code account with credits and its API key, a tenant secret:
 # the gateway holds it, the sandbox only ever sees a per-trial gateway key.
 #
 #   ./examples/swarm/toy/make-repo.sh
@@ -7,9 +7,10 @@
 #   go run ./cmd/orch admin set-secret <tenant> COMMAND_CODE_API_KEY < key.txt
 #   go run ./cmd/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
 #
-# Free models end in :free (beam-contributor:free, glyph-cluster:free, ...);
-# Command Code's pricing page lists the current ones and their daily
-# limits. Paid models spend the account's credits; add their prices to
+# DeepSeek V4.1 Flash costs double in its peak hours (Mon-Fri 01-04 and
+# 06-10 UTC): set OFF_PEAK_ONLY=true for the runner to start no trials then.
+# Free models end in :free (beam-contributor:free, ...) and cost nothing, up
+# to 1,000 requests a day each. Add other paid models' prices to
 # internal/gateway/pricing.yaml to see costs in the report.
 version: 1
 kind: swarm
@@ -27,7 +28,7 @@ runtime:
   env:
     CMD_MAX_TURNS: "40"
 
-model: beam-contributor:free
+model: deepseek/deepseek-v4.1-flash
 scopes: [path-traversal, injection]
 replicas: 2
 

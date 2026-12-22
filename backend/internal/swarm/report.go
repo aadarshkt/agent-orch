@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
+	"github.com/aadarshkt/agent-orch/backend/internal/gateway"
+	"github.com/aadarshkt/agent-orch/backend/internal/offpeak"
 )
 
 // The read side: what the API, the CLI and the UI show about a swarm. Every
@@ -91,6 +93,10 @@ type Stats struct {
 	KnownVulnFound   *bool    `json:"known_vuln_found"`
 	CostUSD          float64  `json:"cost_usd"`
 	CostPerConfirmed *float64 `json:"cost_per_confirmed_usd"`
+	// Model calls, and how many were billed at peak rates (a model with peak
+	// prices, called in its peak hours).
+	Calls     int `json:"llm_calls"`
+	PeakCalls int `json:"peak_calls"`
 }
 
 // Detail is one swarm with its phases, groups and headline numbers.
@@ -213,8 +219,35 @@ func Get(ctx context.Context, q db.DBTX, tenantID, id uuid.UUID) (Detail, error)
 		return Detail{}, err
 	}
 	d.Stats = stats(sum, d.Groups)
+	if d.Stats.Calls, d.Stats.PeakCalls, err = peakCalls(ctx, q, tenantID, id); err != nil {
+		return Detail{}, err
+	}
 	d.Warnings = warnings(d.Experiments)
 	return d, nil
+}
+
+// peakCalls counts a swarm's model calls, and those billed at peak rates.
+func peakCalls(ctx context.Context, q db.DBTX, tenantID, swarmID uuid.UUID) (calls, peak int, err error) {
+	rows, err := q.Query(ctx, `SELECT l.provider, l.model, l.started_at FROM llm_calls l
+		JOIN trials t ON t.id = l.trial_id
+		JOIN experiments e ON e.id = t.experiment_id
+		WHERE l.tenant_id = $1 AND e.swarm_id = $2`, tenantID, swarmID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("swarm calls: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var provider, model string
+		var at time.Time
+		if err := rows.Scan(&provider, &model, &at); err != nil {
+			return 0, 0, err
+		}
+		calls++
+		if p, ok := gateway.LookupPrice(provider, model); ok && p.Peak != nil && offpeak.InPeak(at) {
+			peak++
+		}
+	}
+	return calls, peak, rows.Err()
 }
 
 // warnings describes the phases that finished with failed trials.
