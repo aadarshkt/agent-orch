@@ -1,0 +1,33 @@
+# The python-semver benchmark (see target.yaml). Generic scopes only.
+#   ./benchmarks/python-semver/prepare.sh
+#   ./benchmarks/python-semver/reference/check.sh
+#   ./bin/orch swarm run benchmarks/python-semver/swarm.yaml --follow
+version: 1
+kind: swarm
+name: bench-python-semver
+
+target:
+  repo: /tmp/agent-orch-bench/python-semver-1
+  commit: main
+  fixed_commit: next
+
+runtime:
+  name: commandcode
+  image: agent-orch-commandcode:latest
+  env:
+    CMD_MAX_TURNS: "60"
+    PYTHONPATH: /workspace/repo/src    # test the checkout, not an installed copy
+
+model: deepseek/deepseek-v4.1-flash
+scopes: [path-traversal, injection, deserialization, ssrf, authz, redos]
+replicas: 2
+
+verify:
+  timeout: 20m
+
+limits:
+  timeout: 20m
+  max_concurrency: 4
+
+sandbox:
+  network: gateway-only
