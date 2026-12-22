@@ -1,0 +1,37 @@
+# The mail-parser benchmark (see target.yaml). Scopes are the generic built-in
+# ones and there are no operator notes: anything more would hint at the answer.
+#
+#   ./benchmarks/mail-parser/prepare.sh
+#   ./benchmarks/mail-parser/reference/check.sh
+#   ./bin/orch swarm run benchmarks/mail-parser/swarm.yaml --follow
+version: 1
+kind: swarm
+name: bench-mail-parser
+
+target:
+  repo: /tmp/agent-orch-bench/mail-parser-1
+  commit: main
+  fixed_commit: next
+
+runtime:
+  name: commandcode
+  image: agent-orch-commandcode:latest
+  env:
+    CMD_MAX_TURNS: "60"
+    # The package needs only the standard library. Using the checkout, not an
+    # installed copy, is what makes a replay test the commit it checked out.
+    PYTHONPATH: /workspace/repo/src
+
+model: deepseek/deepseek-v4.1-flash
+scopes: [path-traversal, injection, deserialization, ssrf, authz, redos]
+replicas: 2
+
+verify:
+  timeout: 20m
+
+limits:
+  timeout: 20m
+  max_concurrency: 4
+
+sandbox:
+  network: gateway-only
