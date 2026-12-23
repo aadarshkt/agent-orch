@@ -1,0 +1,40 @@
+# The toy swarm with opencode on a free OpenCode Zen model: no account, no
+# key, $0. Every model call still goes through the gateway (the gateway
+# sends Zen the key "public", which is what opencode itself does without an
+# account), so the trace and token counts are real.
+#
+#   ./examples/swarm/toy/make-repo.sh
+#   docker build -t agent-orch-opencode:latest docker/opencode-agent
+#   go run ./cmd/orch swarm run examples/swarm/toy/swarm-opencode.yaml --follow
+#
+# Other free models: opencode/<id>-free (opencode's model list changes
+# often; check opencode.ai/docs/zen), or openrouter/<vendor>/<id>:free with
+# an OPENROUTER_API_KEY tenant secret. The gateway must be able to reach
+# opencode.ai: some corporate proxies block it.
+version: 1
+kind: swarm
+name: toy-opencode
+description: opencode (free Zen model) against the toy repo.
+
+target:
+  repo: /tmp/agent-orch-toy-repo
+  commit: vulnerable
+  fixed_commit: fixed
+
+runtime:
+  name: opencode
+  image: agent-orch-opencode:latest
+
+model: opencode/big-pickle
+scopes: [path-traversal, injection]
+replicas: 2
+
+verify:
+  timeout: 15m
+
+limits:
+  timeout: 15m
+  max_concurrency: 4
+
+sandbox:
+  network: gateway-only

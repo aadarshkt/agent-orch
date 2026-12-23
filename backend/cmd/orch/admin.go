@@ -30,7 +30,9 @@ func setSecretCmd() *cobra.Command {
 			"stdin, never from the command line (which other users of the host can see):\n\n" +
 			"  orch admin set-secret acme OPENROUTER_API_KEY < key.txt\n\n" +
 			"Provider keys the gateway uses: ANTHROPIC_API_KEY, OPENAI_API_KEY,\n" +
-			"OPENROUTER_API_KEY. Runtimes name any other secrets they need in `secrets:`.",
+			"OPENROUTER_API_KEY, OPENCODE_API_KEY (optional: free OpenCode Zen models need\n" +
+			"none) and COMMAND_CODE_API_KEY. Runtimes name any other secrets they need in\n" +
+			"`secrets:`.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slug, name := args[0], args[1]

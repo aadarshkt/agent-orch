@@ -1,0 +1,33 @@
+# The toy swarm with the model-free fake agent: the whole pipeline
+# (discover -> dedup -> verify -> replay at both commits -> report) for $0.
+#
+#   ./examples/swarm/toy/make-repo.sh
+#   docker build -t agent-orch-swarm-fake:latest docker/swarm-fake-agent
+#   go run ./cmd/orch swarm run examples/swarm/toy/swarm.yaml --follow
+#
+# Expected: 3 distinct findings, 1 confirmed (store.py, CWE-22), 2 false
+# positives, and "known vulnerability: FOUND".
+version: 1
+kind: swarm
+name: toy-fake
+description: Fake agent against the toy repo.
+
+target:
+  repo: /tmp/agent-orch-toy-repo   # a local path works; so does any git URL
+  commit: vulnerable
+  fixed_commit: fixed
+
+runtime:
+  name: swarm-fake
+  image: agent-orch-swarm-fake:latest
+
+model: none            # the fake agent never calls a model
+scopes: [path-traversal, injection]
+replicas: 2
+
+limits:
+  timeout: 5m
+  max_concurrency: 10
+
+sandbox:
+  network: none

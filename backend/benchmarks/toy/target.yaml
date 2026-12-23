@@ -1,0 +1,20 @@
+# The toy target (examples/swarm/toy/make-repo.sh): a made-up bug in a tiny
+# package, with two look-alikes. It checks the pipeline works; no model can
+# have seen it, so every model is valid on it.
+name: toy
+version: 1
+repo_path: /tmp/agent-orch-toy-repo
+synthetic: true
+severity: medium
+cwe: [CWE-22]
+language: python
+difficulty: trivial
+vulnerable_commit: vulnerable
+fixed_commit: fixed
+
+bug:
+  file: toyfiles/store.py
+  functions: [read_file]
+  summary: read_file joins a caller-supplied name onto its base directory without checking it.
+
+models: []     # synthetic: valid for every model

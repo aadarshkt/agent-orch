@@ -111,6 +111,9 @@ type Experiment struct {
 	CreatedBy  *uuid.UUID `db:"created_by"`
 	CreatedAt  time.Time  `db:"created_at"`
 	FinishedAt *time.Time `db:"finished_at"`
+	// Set when the experiment is one phase of a swarm (migration 00004).
+	SwarmID    *uuid.UUID `db:"swarm_id"`
+	SwarmPhase *string    `db:"swarm_phase"`
 }
 
 // Trial is one sandboxed agent run: task x agent x model x seed.
@@ -247,67 +250,62 @@ type Runner struct {
 	LastHeartbeatAt time.Time       `db:"last_heartbeat_at"`
 }
 
-// ── Hunts ────────────────────────────────────────────────────────────────
+// ── Swarms (migration 00004) ────────────────────────────────────────────
 
-// Hunt is one vulnerability hunt (internal/hunt). Phase is hunting ->
-// verifying -> done, or failed / cancelled.
-type Hunt struct {
-	ID                 uuid.UUID       `db:"id"`
-	TenantID           uuid.UUID       `db:"tenant_id"`
-	Name               string          `db:"name"`
-	Spec               json.RawMessage `db:"spec"` // config.HuntSpec
-	Phase              string          `db:"phase"`
-	Error              *string         `db:"error"`
-	HuntExperimentID   *uuid.UUID      `db:"hunt_experiment_id"`
-	VerifyExperimentID *uuid.UUID      `db:"verify_experiment_id"`
-	Report             json.RawMessage `db:"report"`
-	CreatedBy          *uuid.UUID      `db:"created_by"`
-	CreatedAt          time.Time       `db:"created_at"`
-	UpdatedAt          time.Time       `db:"updated_at"`
-	FinishedAt         *time.Time      `db:"finished_at"`
-}
-
-// Issue is a distinct bug after dedup.
-type Issue struct {
-	ID             uuid.UUID       `db:"id"`
-	TenantID       uuid.UUID       `db:"tenant_id"`
-	HuntID         uuid.UUID       `db:"hunt_id"`
-	Ordinal        int             `db:"ordinal"`
-	Family         string          `db:"family"`
-	File           string          `db:"file"`
-	StartLine      int             `db:"start_line"`
-	EndLine        int             `db:"end_line"`
-	Function       *string         `db:"function"`
-	Severity       *string         `db:"severity"`
-	Representative json.RawMessage `db:"representative"`
-	FindingCount   int             `db:"finding_count"`
-	HunterCount    int             `db:"hunter_count"`
-	// pending | verifying | confirmed | rejected | unverifiable | skipped
-	Status         string          `db:"status"`
-	Verdict        json.RawMessage `db:"verdict"`
-	VerifyTask     *string         `db:"verify_task"`
-	VerifyTrialID  *uuid.UUID      `db:"verify_trial_id"`
-	BenchmarkMatch string          `db:"benchmark_match"` // none | located | proved
-	CreatedAt      time.Time       `db:"created_at"`
-}
-
-// Finding is one hunter's parsed claim.
-type Finding struct {
+// Swarm is one security audit: a repo at a commit, run as discover, verify
+// and replay experiments (internal/swarm).
+type Swarm struct {
 	ID         uuid.UUID       `db:"id"`
 	TenantID   uuid.UUID       `db:"tenant_id"`
-	HuntID     uuid.UUID       `db:"hunt_id"`
-	TrialID    uuid.UUID       `db:"trial_id"`
-	Idx        int             `db:"idx"`
-	Title      string          `db:"title"`
-	CWE        string          `db:"cwe"`
-	Family     string          `db:"family"`
-	File       string          `db:"file"`
-	StartLine  int             `db:"start_line"`
-	EndLine    int             `db:"end_line"`
-	Function   *string         `db:"function"`
-	Severity   *string         `db:"severity"`
-	Confidence *float64        `db:"confidence"`
-	Finding    json.RawMessage `db:"finding"`
-	IssueID    *uuid.UUID      `db:"issue_id"`
+	Name       string          `db:"name"`
+	Spec       json.RawMessage `db:"spec"`
+	Phase      string          `db:"phase"` // discover | verify | replay | done | failed | cancelled
+	Error      *string         `db:"error"`
+	CreatedBy  *uuid.UUID      `db:"created_by"`
 	CreatedAt  time.Time       `db:"created_at"`
+	FinishedAt *time.Time      `db:"finished_at"`
+}
+
+// FindingGroup is a deduplicated issue: the unit that is verified and
+// replayed.
+type FindingGroup struct {
+	ID                 uuid.UUID       `db:"id"`
+	TenantID           uuid.UUID       `db:"tenant_id"`
+	SwarmID            uuid.UUID       `db:"swarm_id"`
+	Key                string          `db:"key"`
+	Title              string          `db:"title"`
+	CWE                string          `db:"cwe"`
+	Severity           string          `db:"severity"`
+	File               string          `db:"file"`
+	LineStart          *int            `db:"line_start"`
+	LineEnd            *int            `db:"line_end"`
+	Description        string          `db:"description"`
+	Size               int             `db:"size"`
+	VerifyTrialID      *uuid.UUID      `db:"verify_trial_id"`
+	PoC                json.RawMessage `db:"poc"` // {path: content}, or NULL
+	VulnReplayTrialID  *uuid.UUID      `db:"vuln_replay_trial_id"`
+	FixedReplayTrialID *uuid.UUID      `db:"fixed_replay_trial_id"`
+	Confirmed          *bool           `db:"confirmed"`
+	FixedReplayPassed  *bool           `db:"fixed_replay_passed"`
+	CreatedAt          time.Time       `db:"created_at"`
+}
+
+// Finding is one issue one discovery agent reported.
+type Finding struct {
+	ID          uuid.UUID  `db:"id"`
+	TenantID    uuid.UUID  `db:"tenant_id"`
+	SwarmID     uuid.UUID  `db:"swarm_id"`
+	TrialID     uuid.UUID  `db:"trial_id"`
+	GroupID     *uuid.UUID `db:"group_id"`
+	Scope       string     `db:"scope"`
+	Title       string     `db:"title"`
+	CWE         string     `db:"cwe"`
+	Severity    string     `db:"severity"`
+	File        string     `db:"file"`
+	LineStart   *int       `db:"line_start"`
+	LineEnd     *int       `db:"line_end"`
+	Description string     `db:"description"`
+	Evidence    string     `db:"evidence"`
+	PoCHint     string     `db:"poc_hint"`
+	CreatedAt   time.Time  `db:"created_at"`
 }

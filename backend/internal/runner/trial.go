@@ -27,6 +27,7 @@ import (
 	"github.com/aadarshkt/agent-orch/backend/internal/gitfetch"
 	"github.com/aadarshkt/agent-orch/backend/internal/graders"
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
+	"github.com/aadarshkt/agent-orch/backend/internal/swarm"
 	"github.com/aadarshkt/agent-orch/backend/internal/telemetry"
 	"github.com/aadarshkt/agent-orch/backend/internal/tenancy"
 )
@@ -40,10 +41,19 @@ const (
 	maxArtifacts     = 200
 	maxArtifactBytes = 50 << 20
 	maxArtifactTotal = 200 << 20
-	// cleanupTimeout bounds the deferred cleanup (complete, revoke,
-	// destroy, flush), which runs even after the trial's context is gone.
-	cleanupTimeout = 2 * time.Minute
 )
+
+// cleanupTimeout bounds each cleanup step (complete, revoke, destroy,
+// flush). A variable only so tests can shorten it.
+var cleanupTimeout = 2 * time.Minute
+
+// cleanupContext is for one cleanup step, which must run even when the
+// trial's context is gone. Make it when the step starts, never earlier: a
+// clock started with the trial runs out under any agent slower than it, and
+// the trial's results are lost.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
 
 // trialRun is one RunTrial's state.
 type trialRun struct {
@@ -59,9 +69,9 @@ type trialRun struct {
 // recorded in the database either way.
 func (r *Runner) RunTrial(ctx context.Context, trial db.Trial) (err error) {
 	t := &trialRun{r: r, trial: trial}
-	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancelCleanup()
 	defer func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
 		if flushErr := r.Sink.Flush(cleanupCtx); flushErr != nil {
 			slog.Warn("flush trace", "trial", trial.ID, "err", flushErr)
 		}
@@ -79,8 +89,8 @@ func (r *Runner) RunTrial(ctx context.Context, trial db.Trial) (err error) {
 	}
 	t.status("running", map[string]any{"attempt": trial.Attempts, "runner": r.Config.RunnerID})
 
-	res := t.execute(ctx, cleanupCtx, started)
-	return t.finish(ctx, cleanupCtx, res)
+	res := t.execute(ctx, started)
+	return t.finish(ctx, res)
 }
 
 // result is what execute learned.
@@ -88,6 +98,9 @@ type result struct {
 	exit   Exit
 	grades []graders.Result
 	files  []artifactFile
+	// What a swarm trial left for its swarm (findings, a PoC); nil for an
+	// ordinary trial.
+	swarm *swarm.Outputs
 }
 
 type artifactFile struct {
@@ -98,7 +111,7 @@ type artifactFile struct {
 // execute does everything between "running" and the final outcome. Every
 // failure becomes part of the result (an Exit with SandboxError) instead of
 // an early return, so finish always runs.
-func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (res result) {
+func (t *trialRun) execute(ctx context.Context, started time.Time) (res result) {
 	r, trial := t.r, t.trial
 	fail := func(stage string, err error) result {
 		res.exit.SandboxError = fmt.Sprintf("%s: %v", stage, err)
@@ -114,7 +127,11 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 	if err != nil {
 		return fail("issue gateway key", err)
 	}
-	defer t.revokeGatewayKeys(cleanupCtx)
+	defer func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		t.revokeGatewayKeys(cleanupCtx)
+	}()
 
 	trialDir := filepath.Join(r.Config.WorkspaceRoot, trial.ID.String())
 	if err := os.MkdirAll(trialDir, 0o700); err != nil {
@@ -164,8 +181,15 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 		return fail("create sandbox", err)
 	}
 	defer func() {
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
 		if err := sb.Destroy(cleanupCtx); err != nil {
 			slog.Warn("destroy sandbox", "trial", trial.ID, "err", err)
+		}
+		if !r.Config.KeepWorkspaces {
+			if err := sb.Purge(cleanupCtx); err != nil {
+				slog.Warn("delete workspace", "trial", trial.ID, "err", err)
+			}
 		}
 	}()
 
@@ -220,12 +244,35 @@ func (t *trialRun) execute(ctx, cleanupCtx context.Context, started time.Time) (
 
 	// Grade whenever the agent got to run, even past its timeout: what it
 	// left behind is still a fact worth recording.
-	res.grades = t.grade(ctx, spec, task, sb, trialDir)
+	res.grades = t.grade(ctx, spec, task, sb)
 	if ctx.Err() != nil {
 		return t.stopped(ctx, res, "grade", context.Cause(ctx))
 	}
 	res.files = t.uploadArtifacts(ctx, sb)
+	res.swarm = t.collectSwarm(ctx, task, sb)
 	return res
+}
+
+// collectSwarm reads what a swarm phase keeps from the workspace (it is
+// deleted when execute returns); finish stores it with the outcome.
+func (t *trialRun) collectSwarm(ctx context.Context, task config.TaskSpec, sb sandbox.Sandbox) *swarm.Outputs {
+	swarmID, phase, err := swarm.PhaseOf(ctx, t.r.DB, t.trial.ExperimentID)
+	if err != nil {
+		t.note("swarm", map[string]any{"error": err.Error(), "level": "error"})
+		return nil
+	}
+	if phase != swarm.PhaseDiscover && phase != swarm.PhaseVerify {
+		return nil
+	}
+	out, warning := swarm.Collect(phase, swarmID, task.ID, sb.Dir(), sb.Collect)
+	data := map[string]any{"phase": phase, "findings": len(out.Findings), "poc_files": len(out.PoC)}
+	if warning != "" {
+		data["message"], data["level"] = warning, "warn"
+	} else {
+		data["message"] = fmt.Sprintf("swarm %s: %d findings, %d PoC files", phase, len(out.Findings), len(out.PoC))
+	}
+	t.note("swarm", data)
+	return out
 }
 
 // stopped turns an error from a sandbox run into the result: a cancelled
@@ -242,7 +289,9 @@ func (t *trialRun) stopped(ctx context.Context, res result, stage string, err er
 // finish records the outcome. Grades, the score, artifacts and the trial's
 // final status go in one transaction behind Complete's fence: a runner that
 // lost its lease writes none of them.
-func (t *trialRun) finish(ctx, cleanupCtx context.Context, res result) error {
+func (t *trialRun) finish(ctx context.Context, res result) error {
+	cleanupCtx, cancel := cleanupContext(ctx)
+	defer cancel()
 	r, trial := t.r, t.trial
 	outcome := Classify(res.exit)
 	if ctx.Err() != nil {
@@ -269,7 +318,10 @@ func (t *trialRun) finish(ctx, cleanupCtx context.Context, res result) error {
 		if err := insertGrades(cleanupCtx, tx, trial, res.grades); err != nil {
 			return err
 		}
-		return insertArtifacts(cleanupCtx, tx, trial, res.files)
+		if err := insertArtifacts(cleanupCtx, tx, trial, res.files); err != nil {
+			return err
+		}
+		return swarm.RecordOutputs(cleanupCtx, tx, trial, res.swarm)
 	})
 	if err != nil {
 		return fmt.Errorf("record outcome: %w", err)
@@ -397,6 +449,12 @@ func (t *trialRun) stage(sb sandbox.Sandbox, task config.TaskSpec) error {
 	if _, err := sb.StageBytes("out/.keep", nil); err != nil {
 		return err
 	}
+	// Task files (validated relative paths; StageBytes refuses escapes too).
+	for name, content := range task.Files {
+		if _, err := sb.StageBytes("task/files/"+name, []byte(content)); err != nil {
+			return err
+		}
+	}
 	if task.Repo == nil {
 		if _, err := sb.StageBytes("repo/.keep", nil); err != nil {
 			return err
@@ -443,18 +501,13 @@ func (t *trialRun) runtimeEnv(ctx context.Context, plan experiments.TrialPlan) (
 	return env, nil
 }
 
-func (t *trialRun) grade(ctx context.Context, spec config.ExperimentSpec, task config.TaskSpec, sb sandbox.Sandbox, trialDir string) []graders.Result {
-	gc := graders.Context{
-		Task: task, Sandbox: sb, Workspace: sb.Dir(),
-		Provider: t.r.Provider, ScratchDir: filepath.Join(trialDir, "grader"),
-		Labels: map[string]string{LabelTrial: t.trial.ID.String(), LabelRunner: t.r.Config.RunnerID},
-	}
+func (t *trialRun) grade(ctx context.Context, spec config.ExperimentSpec, task config.TaskSpec, sb sandbox.Sandbox) []graders.Result {
 	var results []graders.Result
 	for _, gs := range spec.Graders {
 		g, err := graders.Build(gs)
 		if err == nil {
 			var res graders.Result
-			res, err = g.Grade(ctx, gc)
+			res, err = g.Grade(ctx, graders.Context{Task: task, Sandbox: sb, Workspace: sb.Dir()})
 			if err == nil {
 				results = append(results, res)
 				t.emit("note", map[string]any{"message": "graded " + gs.Name, "grader": gs.Name, "passed": res.Passed})
@@ -470,6 +523,11 @@ func (t *trialRun) grade(ctx context.Context, spec config.ExperimentSpec, task c
 	return results
 }
 
+// harnessDir, in the workspace, is where a harness keeps files of its own,
+// such as the transcript. They are saved like out/, but kept away from it:
+// agents that find their own transcript in out/ waste time reading it.
+const harnessDir = ".harness"
+
 // uploadArtifacts keeps the files the agent left in out/. The sandbox has
 // stopped, so nothing can swap a file for a link under us.
 func (t *trialRun) uploadArtifacts(ctx context.Context, sb sandbox.Sandbox) []artifactFile {
@@ -477,21 +535,28 @@ func (t *trialRun) uploadArtifacts(ctx context.Context, sb sandbox.Sandbox) []ar
 	if store == nil {
 		return nil
 	}
-	paths, err := sb.Collect([]string{"out/**"})
+	// The harness's own files first, so an agent can't shadow them.
+	paths, err := sb.Collect([]string{harnessDir + "/**", "out/**"})
 	if err != nil {
 		t.note("artifacts", map[string]any{"error": err.Error(), "level": "error"})
 		return nil
 	}
 	// Collect returns paths under the workspace as given (not resolved), so
 	// names are taken relative to the same, unresolved out/.
-	outDir := filepath.Join(sb.Dir(), "out")
+	outDir, ownDir := filepath.Join(sb.Dir(), "out"), filepath.Join(sb.Dir(), harnessDir)
+	seen := map[string]bool{}
 	var files []artifactFile
 	var total int64
 	for _, p := range paths {
-		rel, err := filepath.Rel(outDir, p)
-		if err != nil || rel == ".keep" {
+		base := outDir
+		if strings.HasPrefix(p, ownDir+string(filepath.Separator)) {
+			base = ownDir
+		}
+		rel, err := filepath.Rel(base, p)
+		if err != nil || rel == ".keep" || seen[rel] {
 			continue
 		}
+		seen[rel] = true
 		info, err := os.Stat(p)
 		if err != nil || info.Size() > maxArtifactBytes || total+info.Size() > maxArtifactTotal || len(files) >= maxArtifacts {
 			t.note("artifacts", map[string]any{"message": "skipped " + rel + " (too large, or too many files)", "level": "warn"})

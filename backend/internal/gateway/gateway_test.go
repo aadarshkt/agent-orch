@@ -181,3 +181,12 @@ func TestTenantProviderKeysAndTheDevFallback(t *testing.T) {
 		t.Fatalf("b with fallback: %v", keys)
 	}
 }
+
+func TestDeepSeekCostsDoubleAtPeak(t *testing.T) {
+	u := Usage{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000}
+	off := CostAt("commandcode", "deepseek/deepseek-v4.1-flash", u, time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC))
+	peak := CostAt("commandcode", "deepseek/deepseek-v4.1-flash", u, time.Date(2026, 12, 22, 7, 0, 0, 0, time.UTC))
+	if off.String() != "0.753" || peak.String() != "1.506" {
+		t.Fatalf("off-peak %s, peak %s; want 0.753 and 1.506", off, peak)
+	}
+}

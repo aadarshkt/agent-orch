@@ -34,16 +34,27 @@ GATEWAY_PORT="${GATEWAY_PORT:-8020}"
 RELAY_IMAGE="alpine/socat:1.8.0.3"
 CHECK_IMAGE="curlimages/curl:8.11.1"
 
+# The relay follows the same opt-out as the sandboxes (internal/sandbox/docker.go):
+# the environment first, then backend/.env.
+NNP="${SANDBOX_NO_NEW_PRIVILEGES:-}"
+ENV_FILE="$(dirname "${BASH_SOURCE[0]}")/../.env"
+if [ -z "$NNP" ] && [ -f "$ENV_FILE" ]; then
+  NNP="$(sed -n 's/^SANDBOX_NO_NEW_PRIVILEGES=//p' "$ENV_FILE" | tail -1)"
+fi
+HARDENING=(--cap-drop=ALL)
+[ "$NNP" = "false" ] || HARDENING+=(--security-opt=no-new-privileges)
+
 create() {
   if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
     docker network create --internal --label orch.role=gateway-network "$NETWORK" >/dev/null
     echo "created internal network $NETWORK"
   fi
-  if [ "$(docker inspect -f '{{.State.Running}}' "$RELAY" 2>/dev/null || true)" != "true" ]; then
+  # Status, not Running: a crash-looping relay still reports Running=true.
+  if [ "$(docker inspect -f '{{.State.Status}}' "$RELAY" 2>/dev/null || true)" != "running" ]; then
     docker rm -f "$RELAY" >/dev/null 2>&1 || true
     # Hardened like a sandbox: it only shuffles bytes between two sockets.
     docker run -d --name "$RELAY" --restart unless-stopped \
-      --cap-drop=ALL --security-opt=no-new-privileges --read-only --pids-limit=64 --memory=64m \
+      "${HARDENING[@]}" --read-only --pids-limit=64 --memory=64m \
       --add-host=host.docker.internal:host-gateway \
       --label orch.role=gateway-relay \
       "$RELAY_IMAGE" \

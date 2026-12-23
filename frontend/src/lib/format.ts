@@ -44,6 +44,7 @@ export type CopyFn = (value: string, key: string) => void;
 const BADGE_TONE: Record<string, string> = {
   succeeded: 'badge-success',
   finished: 'badge-success',
+  done: 'badge-success',
   failed: 'badge-error',
   cancelled: 'badge-muted',
   queued: 'badge-muted',
@@ -100,4 +101,48 @@ export function errorMessage(e: unknown) {
 
 export function shortId(id: string) {
   return id.slice(0, 8);
+}
+
+/* ── Swarms ─────────────────────────────────────────────────────────── */
+
+const VERDICTS: Record<string, { label: string; tone: string; hint: string }> = {
+  confirmed: {
+    label: 'confirmed',
+    tone: 'badge-success',
+    hint: 'The PoC works in a clean checkout (and, with a fixed commit, stops working there).',
+  },
+  confirmed_not_fix: {
+    label: 'confirmed, not the fix',
+    tone: 'badge-warning',
+    hint: 'The PoC works, but also at the fixed commit: a real issue, but not the known one.',
+  },
+  not_reproduced: {
+    label: 'not reproduced',
+    tone: 'badge-error',
+    hint: 'The PoC failed in a clean checkout: a false positive (or a PoC that does not work).',
+  },
+  no_poc: { label: 'no PoC', tone: 'badge-muted', hint: 'The verifying agent wrote no poc/run.sh.' },
+  replay_error: { label: 'replay error', tone: 'badge-muted', hint: 'The replay could not run (infrastructure).' },
+  pending: { label: 'pending', tone: 'badge-info', hint: 'Not verified yet.' },
+};
+
+export function verdictInfo(verdict: string) {
+  return VERDICTS[verdict] ?? { label: verdict, tone: 'badge-info', hint: '' };
+}
+
+export function formatLines(file: string, start: number | null, end: number | null) {
+  if (start === null) return file;
+  return end !== null && end !== start ? `${file}:${start}-${end}` : `${file}:${start}`;
+}
+
+const SEVERITY_TONE: Record<string, string> = {
+  critical: 'badge-error',
+  high: 'badge-error',
+  medium: 'badge-warning',
+  low: 'badge-info',
+  info: 'badge-muted',
+};
+
+export function severityBadge(severity: string) {
+  return `badge ${SEVERITY_TONE[severity] ?? 'badge-muted'}`;
 }

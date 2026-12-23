@@ -46,14 +46,23 @@ func (f *fakeSandbox) Run(ctx context.Context, command []string, timeout time.Du
 		<-ctx.Done()
 		return sandbox.Result{}, ctx.Err()
 	}
+	time.Sleep(f.p.agentDelay)
 	if onOutput != nil {
 		onOutput("hello from the agent")
 	}
 	if err := os.WriteFile(filepath.Join(f.Root, "out", "answer.txt"), []byte("hello"), 0o644); err != nil {
 		return sandbox.Result{}, err
 	}
+	if err := os.MkdirAll(filepath.Join(f.Root, harnessDir), 0o755); err != nil {
+		return sandbox.Result{}, err
+	}
+	if err := os.WriteFile(filepath.Join(f.Root, harnessDir, "transcript.jsonl"), []byte("{}"), 0o644); err != nil {
+		return sandbox.Result{}, err
+	}
 	return sandbox.Result{ExitCode: f.p.agentExit}, nil
 }
+
+func (f *fakeSandbox) Purge(context.Context) error { return os.RemoveAll(f.Root) }
 
 func (f *fakeSandbox) Destroy(context.Context) error {
 	f.p.mu.Lock()
@@ -66,6 +75,7 @@ type fakeProvider struct {
 	mu          sync.Mutex
 	agentExit   int
 	agentBlocks bool
+	agentDelay  time.Duration
 	createErr   error
 	commands    [][]string
 	destroyed   int
@@ -175,8 +185,8 @@ func TestRunTrialEndToEnd(t *testing.T) {
 	var unrevoked, artifacts int
 	_ = f.pool.QueryRow(ctx, `SELECT passed FROM grades WHERE trial_id = $1`, trial.ID).Scan(&passed)
 	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM gateway_keys WHERE trial_id = $1 AND revoked_at IS NULL`, trial.ID).Scan(&unrevoked)
-	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM artifacts WHERE trial_id = $1 AND name = 'answer.txt'`, trial.ID).Scan(&artifacts)
-	if !passed || unrevoked != 0 || artifacts != 1 {
+	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM artifacts WHERE trial_id = $1 AND name IN ('answer.txt', 'transcript.jsonl')`, trial.ID).Scan(&artifacts)
+	if !passed || unrevoked != 0 || artifacts != 2 {
 		t.Fatalf("passed %v, unrevoked keys %d, artifacts %d", passed, unrevoked, artifacts)
 	}
 	if f.prov.destroyed == 0 {
@@ -202,6 +212,25 @@ func TestRunTrialEndToEnd(t *testing.T) {
 	_ = f.pool.QueryRow(ctx, `SELECT status FROM experiments WHERE id = $1`, f.exp.ID).Scan(&status)
 	if status != "running" && status != "finished" {
 		t.Fatalf("experiment status %q", status)
+	}
+}
+
+// The cleanup clock must start when the agent is done, not with the trial.
+func TestAnAgentSlowerThanTheCleanupTimeoutKeepsItsResults(t *testing.T) {
+	old := cleanupTimeout
+	cleanupTimeout = time.Second
+	t.Cleanup(func() { cleanupTimeout = old })
+	f := setup(t, &fakeProvider{agentDelay: 1500 * time.Millisecond})
+	trial := f.claimOne(t)
+	if err := f.runner.RunTrial(context.Background(), trial); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := f.pool.QueryRow(context.Background(), `SELECT status FROM trials WHERE id = $1`, trial.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "succeeded" {
+		t.Fatalf("status = %s, want succeeded", status)
 	}
 }
 

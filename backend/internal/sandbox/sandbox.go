@@ -65,6 +65,9 @@ type Sandbox interface {
 	Collect(patterns []string) ([]string, error)
 	// Destroy stops and removes the sandbox. Safe to call more than once.
 	Destroy(ctx context.Context) error
+	// Purge deletes the workspace and everything the sandboxed process left
+	// in it. Call it after Destroy, once the outputs are collected.
+	Purge(ctx context.Context) error
 }
 
 // CreateOptions describes a sandbox to prepare.
@@ -86,9 +89,6 @@ type CreateOptions struct {
 	// Labels tag the sandbox so a restarted runner can find and remove the
 	// ones it left behind.
 	Labels map[string]string
-	// ReadOnlyRoot makes the image's filesystem read-only, with a small
-	// tmpfs at /tmp; only the workspace stays writable.
-	ReadOnlyRoot bool
 }
 
 // ResourceLimits left empty fall back to the provider's defaults.

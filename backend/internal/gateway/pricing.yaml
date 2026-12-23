@@ -37,3 +37,19 @@ anthropic:
 openrouter: {}
 
 openai: {}
+
+# OpenCode Zen (the opencode CLI's provider). Ids ending in -free cost 0
+# without an entry here; so do Command Code and OpenRouter ids ending in
+# :free. Add paid Zen or Command Code models here to have them costed
+# (prices: opencode.ai/docs/zen, commandcode.ai/docs/resources/pricing-limits).
+opencode:
+  big-pickle: {input: 0, output: 0}
+
+# Command Code ids are "<vendor>/<model>", as its CLI sends them. DeepSeek
+# models cost double during peak hours (Mon-Fri 01-04 and 06-10 UTC); the
+# page gives peak input and output prices, and cache reads are assumed to
+# double as well. Prices checked 2026-12-22.
+commandcode:
+  deepseek/deepseek-v4.1-flash:
+    {input: 0.15, output: 0.60, cache_read: 0.003,
+     peak: {input: 0.30, output: 1.20, cache_read: 0.006}}

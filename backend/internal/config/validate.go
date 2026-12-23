@@ -184,6 +184,29 @@ func (t *TaskSpec) validate(loc string, errs *fieldErrors) {
 	if t.Repo != nil {
 		t.Repo.validate(join(loc, "repo"), errs)
 	}
+	total := 0
+	for name, content := range t.Files {
+		if !validRelPath(name) {
+			errs.add(join(join(loc, "files"), name), "must be a relative path without '..' segments")
+		}
+		total += len(content)
+	}
+	if total > MaxTaskFilesBytes {
+		errs.add(join(loc, "files"), "files total %d bytes; the limit is %d", total, MaxTaskFilesBytes)
+	}
+}
+
+// validRelPath is a slash-separated relative path that stays where it is put.
+func validRelPath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Source) validate(loc string, errs *fieldErrors) {
@@ -321,14 +344,8 @@ func (e *ExperimentSpec) validate(errs *fieldErrors) {
 	}
 	for i, g := range e.Graders {
 		loc := join("graders", strconv.Itoa(i))
-		switch g.Type {
-		case "command", "findings":
-		case "poc":
-			if g.PoC == nil || g.PoC.Image == "" || len(g.PoC.Entrypoints) == 0 || g.PoC.Repeats < 1 {
-				errs.add(join(loc, "poc"), "the poc grader needs poc.image, poc.entrypoints and poc.repeats")
-			}
-		default:
-			errs.add(join(loc, "type"), "must be one of command, findings, poc")
+		if g.Type != "command" {
+			errs.add(join(loc, "type"), "must be \"command\"")
 		}
 		if g.Name == "" {
 			errs.add(join(loc, "name"), "field required")

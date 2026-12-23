@@ -1,0 +1,41 @@
+# The toy swarm with a real agent: Claude Code, headless, in a gateway-only
+# sandbox. Every model call goes through the gateway, so the report's costs
+# are real.
+#
+#   ./examples/swarm/toy/make-repo.sh
+#   docker build -t agent-orch-claude-code:latest docker/claude-code-agent
+#   go run ./cmd/orch admin set-secret <tenant> ANTHROPIC_API_KEY < key.txt
+#   go run ./cmd/orch swarm run examples/swarm/toy/swarm-claude.yaml --follow
+version: 1
+kind: swarm
+name: toy-claude
+description: Claude Code against the toy repo.
+
+target:
+  repo: /tmp/agent-orch-toy-repo
+  commit: vulnerable
+  fixed_commit: fixed
+
+runtime:
+  name: claude-code
+  image: agent-orch-claude-code:latest
+  env:
+    CLAUDE_MAX_TURNS: "40"
+
+model: claude-sonnet-5-5
+scopes: [path-traversal, injection]
+replicas: 2
+
+budget:
+  per_trial_usd: 1.00
+
+verify:
+  per_trial_usd: 1.00
+  timeout: 15m
+
+limits:
+  timeout: 15m
+  max_concurrency: 4
+
+sandbox:
+  network: gateway-only

@@ -36,6 +36,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aadarshkt/agent-orch/backend/internal/db"
+	"github.com/aadarshkt/agent-orch/backend/internal/offpeak"
 	"github.com/aadarshkt/agent-orch/backend/internal/sandbox"
 	"github.com/aadarshkt/agent-orch/backend/internal/storage"
 	"github.com/aadarshkt/agent-orch/backend/internal/telemetry"
@@ -73,6 +74,9 @@ type Config struct {
 	// every Lease/3.
 	Lease   time.Duration
 	Version string
+	// OffPeakOnly keeps new trials from starting in Command Code's DeepSeek
+	// peak hours (offpeak.EnvVar). Running trials finish; queued ones wait.
+	OffPeakOnly bool
 }
 
 func DefaultConfig() Config {
@@ -108,6 +112,8 @@ type Runner struct {
 	mu      sync.Mutex
 	running map[uuid.UUID]context.CancelCauseFunc // trial id -> stops its goroutine
 	wg      sync.WaitGroup
+
+	heldUntil time.Time // when off-peak-only holding ends; only the claim loop touches it
 }
 
 func New(cfg Config, pool *pgxpool.Pool, provider sandbox.Provider, sink telemetry.Sink) *Runner {
@@ -263,6 +269,19 @@ func (r *Runner) claimAndStart(ctx context.Context) error {
 	free := r.Config.Capacity - r.runningCount()
 	if free <= 0 {
 		return nil
+	}
+	if r.Config.OffPeakOnly {
+		if until, held := offpeak.HeldUntil(time.Now()); held {
+			if !until.Equal(r.heldUntil) {
+				r.heldUntil = until
+				slog.Info("off-peak only: holding new trials", "until", until.Format("15:04 UTC"))
+			}
+			return nil
+		}
+		if !r.heldUntil.IsZero() {
+			r.heldUntil = time.Time{}
+			slog.Info("off-peak only: starting trials again")
+		}
 	}
 	var claimed []db.Trial
 	err := pgx.BeginFunc(ctx, r.DB, func(tx pgx.Tx) error {

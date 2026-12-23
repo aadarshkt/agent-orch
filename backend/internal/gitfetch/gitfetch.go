@@ -61,15 +61,7 @@ func ResolveSource(source config.Source, dest, cacheRoot string) (string, error)
 		return "", err
 	}
 	if source.Path == "" {
-		if err := fsutil.CopyTree(checkout, dest); err != nil {
-			return "", err
-		}
-		if source.Isolated {
-			if err := isolate(dest, source.Ref); err != nil {
-				return "", fmt.Errorf("isolate %s at ref %q: %w", source.Repo, source.Ref, err)
-			}
-		}
-		return dest, nil
+		return dest, fsutil.CopyTree(checkout, dest)
 	}
 
 	src, err := fsutil.ResolveInside(checkout, source.Path)
@@ -87,63 +79,6 @@ func ResolveSource(source config.Source, dest, cacheRoot string) (string, error)
 		return "", err
 	}
 	return dest, fsutil.CopyFile(src, dest)
-}
-
-// isolate replaces dir's .git with a fresh repository holding one commit of
-// the tree as it is, then checks that exactly one commit is reachable. The
-// cache's .git may hold every later commit (a full fetch is the fallback
-// for refs a shallow fetch can't name), and the sandbox must not see them.
-func isolate(dir, ref string) error {
-	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
-		return err
-	}
-	if err := git(dir, "init", "-q"); err != nil {
-		return err
-	}
-	// -f: the snapshot is the tree as checked out, ignored files included
-	// (a repo's .gitignore can't hide part of it from the commit).
-	if err := git(dir, "add", "-A", "-f"); err != nil {
-		return err
-	}
-	if err := snapshotGit(dir, "commit", "-q", "--allow-empty", "--no-verify", "-m", "snapshot of "+ref); err != nil {
-		return err
-	}
-	out, err := gitOutput(dir, "rev-list", "--all", "--count")
-	if err != nil {
-		return err
-	}
-	if out != "1" {
-		return fmt.Errorf("expected exactly one reachable commit, found %s", out)
-	}
-	return nil
-}
-
-// snapshotGit runs git with a fixed identity and dates, so the snapshot
-// commit doesn't depend on the host's git config or clock.
-func snapshotGit(dir string, args ...string) error {
-	full := append([]string{
-		"-c", "user.name=agent-orch", "-c", "user.email=agent-orch@localhost",
-		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-	}, args...)
-	cmd := exec.Command("git", full...)
-	cmd.Dir = dir
-	cmd.Env = append(gitEnv(""),
-		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-func gitOutput(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnv("")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", args[0], err)
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 // ── internals ────────────────────────────────────────────────────────────

@@ -80,7 +80,7 @@ func withStreamUsage(body []byte) []byte {
 }
 
 // streamParser reads SSE `data:` lines as they arrive, across chunk
-// boundaries.
+// boundaries (Command Code: bare NDJSON lines too).
 type streamParser struct {
 	c       *call
 	partial []byte
@@ -109,6 +109,8 @@ func (p *streamParser) feed(chunk []byte) {
 		p.partial = p.partial[i+1:]
 		if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
 			p.event(bytes.TrimSpace(data))
+		} else if p.c.rt.api == apiCommandCode {
+			p.event(bytes.TrimSpace(line))
 		}
 	}
 	// A single line can't hold a whole response: don't buffer without end.
@@ -148,10 +150,92 @@ func (p *streamParser) event(data []byte) {
 	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
 		return
 	}
-	if p.c.rt.provider == "anthropic" {
+	switch p.c.rt.api {
+	case apiAnthropic:
 		p.anthropicEvent(data)
-	} else {
+	case apiResponses:
+		p.responsesEvent(data)
+	case apiCommandCode:
+		p.commandCodeEvent(data)
+	default:
 		p.openAIEvent(data)
+	}
+}
+
+// responsesEvent reads one Responses API stream event:
+//
+//	response.output_item.done           a finished output item; a
+//	                                    function_call has its name and
+//	                                    arguments whole
+//	response.completed / .incomplete /  the final response object: model,
+//	response.failed                     status, usage
+//	error                               a stream error
+func (p *streamParser) responsesEvent(data []byte) {
+	var ev struct {
+		Type     string         `json:"type"`
+		Item     responsesItem  `json:"item"`
+		Response responsesReply `json:"response"`
+		Message  string         `json:"message"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return
+	}
+	switch ev.Type {
+	case "response.created":
+		if p.c.model == "" {
+			p.c.model = ev.Response.Model
+		}
+	case "response.output_item.done":
+		if ev.Item.Type == "function_call" {
+			p.c.toolCalls = append(p.c.toolCalls, toolCall(ev.Item.Name, ev.Item.Arguments))
+		}
+	case "response.completed", "response.incomplete", "response.failed":
+		p.c.readResponsesReply(ev.Response)
+	case "error":
+		p.c.err = "stream error: " + preview(string(data), errorPreview)
+	}
+}
+
+// commandCodeEvent reads one Command Code /v1/generate event (AI SDK
+// stream parts, one JSON object per line):
+//
+//	tool-call  toolName, input
+//	finish     finishReason, totalUsage {inputTokens (cache included),
+//	           outputTokens, inputTokenDetails {cacheReadTokens,
+//	           cacheWriteTokens}}
+//	error      error (a string or {message})
+func (p *streamParser) commandCodeEvent(data []byte) {
+	var ev struct {
+		Type         string          `json:"type"`
+		ToolName     string          `json:"toolName"`
+		Input        json.RawMessage `json:"input"`
+		FinishReason string          `json:"finishReason"`
+		TotalUsage   *struct {
+			InputTokens       int `json:"inputTokens"`
+			OutputTokens      int `json:"outputTokens"`
+			InputTokenDetails struct {
+				CacheReadTokens  int `json:"cacheReadTokens"`
+				CacheWriteTokens int `json:"cacheWriteTokens"`
+			} `json:"inputTokenDetails"`
+		} `json:"totalUsage"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return
+	}
+	switch ev.Type {
+	case "tool-call":
+		p.c.toolCalls = append(p.c.toolCalls, toolCall(ev.ToolName, string(ev.Input)))
+	case "finish":
+		if ev.FinishReason != "" {
+			p.c.stopReason = ev.FinishReason
+		}
+		if u := ev.TotalUsage; u != nil {
+			read := min(u.InputTokenDetails.CacheReadTokens, u.InputTokens)
+			write := min(u.InputTokenDetails.CacheWriteTokens, u.InputTokens-read)
+			p.c.usage = Usage{Input: u.InputTokens - read - write, Output: u.OutputTokens, CacheRead: read, CacheWrite: write}
+		}
+	case "error":
+		p.c.err = "stream error: " + preview(string(data), errorPreview)
 	}
 }
 

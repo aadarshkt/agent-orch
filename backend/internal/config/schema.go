@@ -87,16 +87,10 @@ func (s *Seconds) UnmarshalJSON(data []byte) error {
 
 // Source is a git repo checked out at an explicit ref, optionally narrowed
 // to a path inside it.
-//
-// Isolated gives the sandbox the tree at Ref with a fresh one-commit .git:
-// no other commit of the repo is reachable from it. A benchmark checks out
-// the commit before a fix; without this, `git log --all` in the sandbox can
-// show the fix itself.
 type Source struct {
-	Repo     string `json:"repo"`
-	Ref      string `json:"ref"`
-	Path     string `json:"path"`
-	Isolated bool   `json:"isolated,omitempty"`
+	Repo string `json:"repo"`
+	Ref  string `json:"ref"`
+	Path string `json:"path"`
 }
 
 // RuntimeSpec is a black-box agent harness: an image whose entrypoint runs
@@ -128,7 +122,15 @@ type TaskSpec struct {
 	Check    []string       `json:"check"`
 	Timeout  *Seconds       `json:"timeout"`
 	Metadata map[string]any `json:"metadata"`
+	// Files are staged under /workspace/task/files/<path> before the agent
+	// runs (small text files only: see MaxTaskFilesBytes). A swarm's replay
+	// trials carry their proof-of-concept this way. omitempty keeps the
+	// hash of a task without files what it was before files existed.
+	Files map[string]string `json:"files,omitempty"`
 }
+
+// MaxTaskFilesBytes caps the total size of a task's Files.
+const MaxTaskFilesBytes = 1 << 20
 
 var taskIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
@@ -217,30 +219,11 @@ func (s *SandboxPolicy) UnmarshalJSON(data []byte) error {
 }
 
 type GraderSpec struct {
-	// command: the check command exits 0. findings: the hunter's
-	// out/findings.json parses (internal/hunt). poc: the verifier's PoC
-	// fires the target's oracle (needs PoC).
-	Type string `json:"type"`
+	Type string `json:"type"` // "command"
 	Name string `json:"name"`
 	// Overrides the task's own Check when set.
-	Command []string       `json:"command"`
-	Timeout Seconds        `json:"timeout"`
-	PoC     *PoCGraderSpec `json:"poc,omitempty"`
-}
-
-// PoCGraderSpec is what the PoC grader needs from a hunt's target. It lives
-// in the experiment spec, never in a task, because tasks are staged into the
-// agent's sandbox and FixedImage is the benchmark's answer.
-type PoCGraderSpec struct {
-	Image       string              `json:"image"`
-	Platform    *string             `json:"platform,omitempty"`
-	SourceRoot  string              `json:"source_root"`
-	Entrypoints map[string][]string `json:"entrypoints"`
-	Oracle      string              `json:"oracle"`
-	Repeats     int                 `json:"repeats"`
-	RunTimeout  Seconds             `json:"run_timeout"`
-	// FixedImage, for a benchmark, runs the same PoC against the fix.
-	FixedImage *string `json:"fixed_image,omitempty"`
+	Command []string `json:"command"`
+	Timeout Seconds  `json:"timeout"`
 }
 
 // DefaultGraderTimeout applies when a grader doesn't set its own.

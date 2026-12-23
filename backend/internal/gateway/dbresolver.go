@@ -70,9 +70,11 @@ func TenantProviderKeys(pool *pgxpool.Pool, box *tenancy.SecretBox, fallback boo
 
 // ProviderKeyNames are the secret (and env) names of each provider's key.
 var ProviderKeyNames = map[string]string{
-	"anthropic":  "ANTHROPIC_API_KEY",
-	"openai":     "OPENAI_API_KEY",
-	"openrouter": "OPENROUTER_API_KEY",
+	"anthropic":   "ANTHROPIC_API_KEY",
+	"openai":      "OPENAI_API_KEY",
+	"openrouter":  "OPENROUTER_API_KEY",
+	"opencode":    "OPENCODE_API_KEY",     // optional: free Zen models need none
+	"commandcode": "COMMAND_CODE_API_KEY", // a Command Code account key (Studio)
 }
 
 type DBResolver struct {

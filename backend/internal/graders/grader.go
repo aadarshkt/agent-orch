@@ -27,15 +27,6 @@ type Context struct {
 	Task      config.TaskSpec
 	Sandbox   sandbox.Executor
 	Workspace string // host path of the trial workspace
-	// Provider starts fresh sandboxes, for graders that must not run in the
-	// agent's (the PoC grader). Nil when the caller can't provide one.
-	Provider sandbox.Provider
-	// ScratchDir is a host directory outside the agent's workspace where a
-	// grader may create workspaces for its own sandboxes.
-	ScratchDir string
-	// Labels go on every sandbox a grader starts, so orphan cleanup finds
-	// them like the trial's own.
-	Labels map[string]string
 }
 
 type Grader interface {
@@ -51,13 +42,6 @@ func Build(spec config.GraderSpec) (Grader, error) {
 	switch spec.Type {
 	case "command":
 		return &CommandGrader{Spec: spec}, nil
-	case "findings":
-		return &FindingsGrader{Spec: spec}, nil
-	case "poc":
-		if spec.PoC == nil {
-			return nil, fmt.Errorf("grader %q: type poc needs a poc section", spec.Name)
-		}
-		return &PoCGrader{Spec: spec}, nil
 	}
 	return nil, fmt.Errorf("unknown grader type %q", spec.Type)
 }
