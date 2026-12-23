@@ -1,0 +1,35 @@
+# The termux-sync benchmark (see target.yaml). Generic scopes only. Needs the
+# image built from this directory's Dockerfile (adds rich to the agent image).
+#   docker build -t agent-orch-termux-sync:latest benchmarks/termux-sync
+#   ./benchmarks/termux-sync/prepare.sh
+#   ./benchmarks/termux-sync/reference/check.sh
+#   ./bin/orch swarm run benchmarks/termux-sync/swarm.yaml --follow
+version: 1
+kind: swarm
+name: bench-termux-sync
+
+target:
+  repo: /tmp/agent-orch-bench/termux-sync-1
+  commit: main
+  fixed_commit: next
+
+runtime:
+  name: commandcode
+  image: agent-orch-termux-sync:latest
+  env:
+    CMD_MAX_TURNS: "60"
+    PYTHONPATH: /workspace/repo/src
+
+model: deepseek/deepseek-v4.1-flash
+scopes: [path-traversal, injection, deserialization, ssrf, authz, redos]
+replicas: 2
+
+verify:
+  timeout: 20m
+
+limits:
+  timeout: 20m
+  max_concurrency: 4
+
+sandbox:
+  network: gateway-only
