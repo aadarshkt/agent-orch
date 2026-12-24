@@ -31,6 +31,9 @@ const LeaseDuration = 60 * time.Second
 // Requirements (each has a spec test):
 //   - two runners claiming at once never get the same trial;
 //   - a tenant never exceeds tenants.max_concurrent_trials leased+running;
+//   - an experiment never exceeds its own limits.max_concurrency, if set (a
+//     swarm phase is an experiment, so this is the swarm's cap too), and one
+//     at its cap doesn't hold back the tenant's other experiments;
 //   - fair across tenants: one tenant's 100k queued trials must not starve
 //     another tenant's 1 (hint: a window function ranking each tenant's
 //     queued trials, then ordering by that rank);
@@ -63,12 +66,16 @@ func Claim(ctx context.Context, q db.DBTX, runnerID string, limit int, now time.
 	// previous holder of those locks committed.
 	//
 	//   room    each tenant's max_concurrent_trials minus its leased+running
-	//   picked  the head of each tenant's queue (priority, then age), at
-	//           most min(room, limit) rows per tenant read through
-	//           ix_trials_tenant_queue, ranked within the tenant; then
-	//           ordered by that rank across tenants, so the first trial of
-	//           every tenant comes before the second of any: a tenant with
-	//           100k queued can't starve one with a single trial.
+	//   exps    each experiment with queued work, and how many trials it may
+	//           add: the least of limit, the tenant's room, and its own
+	//           max_concurrency (NULL when unset, which LEAST ignores) minus
+	//           its leased+running
+	//   ranked  the head of each experiment's queue (priority, then age),
+	//           ranked within the tenant
+	//   picked  at most room rows per tenant, ordered by that rank across
+	//           tenants, so the first trial of every tenant comes before the
+	//           second of any: a tenant with 100k queued can't starve one
+	//           with a single trial.
 	//
 	// SKIP LOCKED still guards the rows themselves.
 	rows, err = q.Query(ctx, `
@@ -78,19 +85,31 @@ func Claim(ctx context.Context, q db.DBTX, runnerID string, limit int, now time.
 					WHERE a.tenant_id = t.id AND a.status IN ('leased', 'running')) AS room
 			FROM tenants t WHERE t.id = ANY($4)
 		),
-		picked AS (
-			SELECT x.id FROM room r
-			CROSS JOIN LATERAL (
-				SELECT q.id, q.priority, q.queued_at,
-					row_number() OVER (ORDER BY q.priority DESC, q.queued_at, q.id) AS rank
-				FROM trials q
-				WHERE q.tenant_id = r.tenant_id AND q.status = 'queued'
-				ORDER BY q.priority DESC, q.queued_at, q.id
-				LIMIT LEAST(r.room, $3)
-			) x
+		exps AS (
+			SELECT e.id, e.tenant_id, r.room AS tenant_room,
+				GREATEST(0, LEAST($3::bigint, r.room,
+					(e.spec->'limits'->>'max_concurrency')::bigint - (SELECT count(*) FROM trials a
+						WHERE a.experiment_id = e.id AND a.status IN ('leased', 'running')))) AS room
+			FROM room r JOIN experiments e ON e.tenant_id = r.tenant_id
 			WHERE r.room > 0
-			ORDER BY x.rank, x.priority DESC, x.queued_at, x.id
-			LIMIT $3
+				AND EXISTS (SELECT 1 FROM trials q WHERE q.experiment_id = e.id AND q.status = 'queued')
+		),
+		ranked AS (
+			SELECT x.id, x.priority, x.queued_at, e.tenant_room,
+				row_number() OVER (PARTITION BY e.tenant_id ORDER BY x.priority DESC, x.queued_at, x.id) AS rank
+			FROM exps e
+			CROSS JOIN LATERAL (
+				SELECT q.id, q.priority, q.queued_at FROM trials q
+				WHERE q.tenant_id = e.tenant_id AND q.experiment_id = e.id AND q.status = 'queued'
+				ORDER BY q.priority DESC, q.queued_at, q.id
+				LIMIT e.room
+			) x
+		),
+		picked AS (
+			SELECT id FROM ranked
+			WHERE rank <= tenant_room
+			ORDER BY rank, priority DESC, queued_at, id
+			LIMIT $3::bigint
 		)
 		UPDATE trials
 		SET status = 'leased', lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1

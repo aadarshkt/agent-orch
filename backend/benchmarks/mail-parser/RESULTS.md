@@ -79,9 +79,10 @@ Of the other five findings, all with working PoCs:
 
 ## Found along the way
 
-- `limits.max_concurrency` in a swarm or experiment file is accepted but never
-  applied; only the tenant's `max_concurrent_trials` is. This run used 12
-  agents at once, not 4.
+- `limits.max_concurrency` in a swarm or experiment file was accepted but never
+  applied; only the tenant's `max_concurrent_trials` was. This run used 12
+  agents at once, not 4. Fixed since, so later runs take longer and their
+  durations don't compare with this one's.
 - A run costs about 640 requests, so Beam's limit of 1,000 a day (reset at
   midnight UTC) allows one.
 - A PoC that imports private names can "fail at the fix" just because of a
