@@ -75,6 +75,7 @@ var ProviderKeyNames = map[string]string{
 	"openrouter":  "OPENROUTER_API_KEY",
 	"opencode":    "OPENCODE_API_KEY",     // optional: free Zen models need none
 	"commandcode": "COMMAND_CODE_API_KEY", // a Command Code account key (Studio)
+	"local":       "LOCAL_LLM_API_KEY",    // optional: most self-hosted servers need none
 }
 
 type DBResolver struct {

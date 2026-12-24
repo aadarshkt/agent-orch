@@ -45,6 +45,22 @@ var Upstreams = map[string]string{
 	"opencode": "https://opencode.ai",
 	// Command Code's own API, the one its CLI speaks (/v1/generate).
 	"commandcode": "https://api.commandcode.ai",
+	// A self-hosted, OpenAI-compatible server (Ollama, vLLM, llama.cpp,
+	// LM Studio, SGLang). Empty until ConfigureLocal sets it from
+	// LOCAL_LLM_BASE_URL; while empty, /local routes answer 503.
+	"local": "",
+}
+
+// LocalProvider is the provider name of the self-hosted model server.
+const LocalProvider = "local"
+
+// ConfigureLocal points the local provider at a self-hosted server's
+// OpenAI-compatible base URL, the one that ends in /v1 (Ollama:
+// http://host:11434/v1, vLLM: http://host:8000/v1). An empty URL turns
+// the provider off. Most servers ignore the API key; the gateway sends
+// "local" unless the tenant or LOCAL_LLM_API_KEY sets one.
+func ConfigureLocal(baseURL string) {
+	Upstreams[LocalProvider] = strings.TrimRight(baseURL, "/")
 }
 
 // DefaultProviderKeys are used when a tenant has no key of its own for a
@@ -53,6 +69,7 @@ var Upstreams = map[string]string{
 // no setup; paid ones fail upstream until a real key is stored.
 var DefaultProviderKeys = map[string]string{
 	"opencode": "public",
+	"local":    "local",
 }
 
 // TrialAccess is what a valid gateway key unlocks.
@@ -177,6 +194,11 @@ func New(resolver KeyResolver, sink telemetry.Sink, upstream *http.Client) http.
 	mux.Handle("POST /opencode/zen/{path...}", g.proxy(route{provider: "opencode", path: "/zen/", prefix: true}))
 	mux.Handle("POST /commandcode/v1/generate", g.proxy(route{provider: "commandcode", path: "/v1/generate", api: apiCommandCode}))
 	mux.Handle("GET /commandcode/v1/{path...}", g.relay("commandcode", "/v1/"))
+	// Self-hosted models: any POST under /local/v1/ (chat completions,
+	// Responses, or an Anthropic-style /messages that Ollama and vLLM also
+	// serve), plus GET for listing models.
+	mux.Handle("POST /local/v1/{path...}", g.proxy(route{provider: LocalProvider, path: "/", prefix: true}))
+	mux.Handle("GET /local/v1/{path...}", g.relay(LocalProvider, "/"))
 	// The rest of Command Code's API (telemetry, sharing, web search and
 	// fetch, cloud sandboxes) is not for a sandboxed agent: no route, 404.
 	return mux
@@ -233,6 +255,12 @@ func (g *gateway) proxy(base route) http.Handler {
 			c.status, c.err = http.StatusPaymentRequired, "trial budget spent"
 			providerError(w, rt.provider, http.StatusPaymentRequired,
 				fmt.Sprintf("this trial's budget of $%s is spent", access.BudgetUSD.Decimal.StringFixed(2)))
+			return
+		}
+		if Upstreams[rt.provider] == "" {
+			c.status, c.err = http.StatusServiceUnavailable, "provider not configured"
+			providerError(w, rt.provider, http.StatusServiceUnavailable,
+				fmt.Sprintf("the %s provider is not configured on this gateway (set LOCAL_LLM_BASE_URL)", rt.provider))
 			return
 		}
 		realKey := providerKey(access, rt.provider)
@@ -305,6 +333,10 @@ func (g *gateway) relay(provider, prefix string) http.Handler {
 		}
 		if access == nil {
 			providerError(w, provider, http.StatusUnauthorized, "invalid gateway key (unknown, revoked, or its trial has ended)")
+			return
+		}
+		if Upstreams[provider] == "" {
+			providerError(w, provider, http.StatusServiceUnavailable, fmt.Sprintf("the %s provider is not configured on this gateway", provider))
 			return
 		}
 		realKey := providerKey(access, provider)
