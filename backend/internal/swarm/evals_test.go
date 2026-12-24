@@ -57,14 +57,14 @@ func TestEvalViewsDescribeARun(t *testing.T) {
 		cutoffValid, knownFound                  *bool
 		agents, hit, findings, groups, confirmed int
 		knownGroups, peak, calls                 int
-		falsePositives                           *int
+		falsePositives, unverified               *int
 		firstKnown                               *float64
 	)
 	if err := w.pool.QueryRow(ctx, `SELECT target, phase, cutoff_valid, known_found, discover_agents, agents_found_known,
-			findings, groups, confirmed, known_bug_groups, false_positives, peak_calls, first_known_finding_s,
+			findings, groups, confirmed, known_bug_groups, false_positives, peak_calls, first_known_finding_s, unverified,
 			(SELECT count(*) FROM evals_llm_calls WHERE swarm_id = r.id)
 		FROM evals_runs r WHERE id = $1`, d.ID).Scan(&target, &phase, &cutoffValid, &knownFound, &agents, &hit,
-		&findings, &groups, &confirmed, &knownGroups, &falsePositives, &peak, &firstKnown, &calls); err != nil {
+		&findings, &groups, &confirmed, &knownGroups, &falsePositives, &peak, &firstKnown, &unverified, &calls); err != nil {
 		t.Fatal(err)
 	}
 	// 2 replicas x 2 scopes: every agent reports the real bug (store.py), and
@@ -73,9 +73,9 @@ func TestEvalViewsDescribeARun(t *testing.T) {
 		t.Fatalf("run: target %q phase %q cutoff_valid %v known_found %v", target, phase, cutoffValid, knownFound)
 	}
 	if agents != 4 || hit != 4 || findings != 6 || groups != 2 || confirmed != 1 || knownGroups != 1 ||
-		falsePositives == nil || *falsePositives != 1 || peak != 1 || calls != 2 || firstKnown == nil {
-		t.Fatalf("run: agents %d hit %d findings %d groups %d confirmed %d known %d fp %v peak %d calls %d first %v",
-			agents, hit, findings, groups, confirmed, knownGroups, falsePositives, peak, calls, firstKnown)
+		falsePositives == nil || *falsePositives != 1 || unverified == nil || *unverified != 0 || peak != 1 || calls != 2 || firstKnown == nil {
+		t.Fatalf("run: agents %d hit %d findings %d groups %d confirmed %d known %d fp %v unverified %v peak %d calls %d first %v",
+			agents, hit, findings, groups, confirmed, knownGroups, falsePositives, unverified, peak, calls, firstKnown)
 	}
 
 	var inFile, knownReports int

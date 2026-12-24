@@ -86,8 +86,12 @@ type Stats struct {
 	Groups    int `json:"groups"`
 	WithPoC   int `json:"with_poc"`
 	Confirmed int `json:"confirmed"`
-	// Groups that ended without a confirmation; nil until the swarm is done.
+	// Groups verification rejected (the PoC did not work); nil until the
+	// swarm is done. Groups it never decided are in Unverified, not here.
 	FalsePositives *int `json:"false_positives"`
+	// Groups without a verdict (their verify trial failed or timed out); nil
+	// until the swarm is done.
+	Unverified *int `json:"unverified"`
 	// With fixed_commit: some confirmed PoC stops working at the fix. Nil
 	// without a fixed_commit, or until the swarm is done.
 	KnownVulnFound   *bool    `json:"known_vuln_found"`
@@ -269,15 +273,21 @@ func warnings(phases []PhaseExperiment) []string {
 func stats(sum Summary, groups []GroupOut) Stats {
 	st := Stats{Findings: sum.Findings, Groups: len(groups), CostUSD: sum.CostUSD}
 	knownFound := false
+	unconfirmed, unverified := 0, 0
 	for _, g := range groups {
 		if len(g.PoCFiles) > 0 {
 			st.WithPoC++
 		}
-		if g.Confirmed != nil && *g.Confirmed {
+		switch {
+		case g.Confirmed == nil:
+			unverified++
+		case *g.Confirmed:
 			st.Confirmed++
 			if g.FixedReplayPassed != nil && !*g.FixedReplayPassed {
 				knownFound = true
 			}
+		default:
+			unconfirmed++
 		}
 	}
 	if st.Confirmed > 0 {
@@ -285,8 +295,8 @@ func stats(sum Summary, groups []GroupOut) Stats {
 		st.CostPerConfirmed = &per
 	}
 	if sum.Phase == PhaseDone {
-		fp := st.Groups - st.Confirmed
-		st.FalsePositives = &fp
+		st.FalsePositives = &unconfirmed
+		st.Unverified = &unverified
 		if sum.FixedCommit != "" {
 			st.KnownVulnFound = &knownFound
 		}
