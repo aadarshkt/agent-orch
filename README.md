@@ -178,6 +178,23 @@ go run ./cmd/orch admin set-secret <tenant> COMMAND_CODE_API_KEY < key.txt
 go run ./cmd/orch swarm run examples/swarm/toy/swarm-commandcode.yaml --follow
 ```
 
+### Self-hosted models
+
+The gateway can send model calls to your own OpenAI-compatible server
+(Ollama, vLLM, llama.cpp, LM Studio, SGLang), so no code or prompt leaves
+your network. Start the gateway with its base URL:
+
+```bash
+LOCAL_LLM_BASE_URL=http://localhost:11434/v1   # Ollama; vLLM: http://host:8000/v1
+LOCAL_LLM_API_KEY=...                           # optional; most servers need none
+```
+
+Agents then use `<gateway>/local/v1` as their OpenAI base URL (chat
+completions, Responses, `/messages` where the server serves it, and
+`GET /models`). Calls are traced like any other and cost $0; list a model
+under `local:` in `pricing.yaml` to track an internal rate. Until
+`LOCAL_LLM_BASE_URL` is set, `/local` answers 503.
+
 The gateway itself has to reach the provider (opencode.ai, api.commandcode.ai,
 openrouter.ai); a corporate proxy that blocks one shows up as upstream 403s in
 the trial's model calls. A real target needs an image that extends the agent

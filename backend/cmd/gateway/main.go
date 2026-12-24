@@ -50,6 +50,10 @@ func run(ctx context.Context, addr string) error {
 	if err := gateway.LoadPricesFromEnv(); err != nil {
 		return err
 	}
+	if base := os.Getenv("LOCAL_LLM_BASE_URL"); base != "" {
+		gateway.ConfigureLocal(base)
+		slog.Info("self-hosted model server enabled", "base_url", base)
+	}
 	box, err := tenancy.SecretBoxFromEnv()
 	if err != nil {
 		return err

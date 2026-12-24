@@ -91,6 +91,11 @@ func LookupPrice(provider, model string) (Price, bool) {
 	if p, ok := table[provider][model]; ok {
 		return p, true
 	}
+	// Self-hosted models cost nothing per token (the hardware is yours),
+	// unless pricing.yaml lists one under local: to track an internal rate.
+	if provider == LocalProvider {
+		return Price{}, true
+	}
 	// Free tiers mark their model ids: OpenRouter and Command Code with
 	// ":free", OpenCode Zen with "-free". They cost nothing.
 	if strings.HasSuffix(model, ":free") || (provider == "opencode" && strings.HasSuffix(model, "-free")) {
